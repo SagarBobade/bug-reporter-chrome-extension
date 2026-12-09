@@ -105,6 +105,7 @@ async function init() {
   $("raw-text").value = batch.rawText;
   save(true);
   renderAll();
+  showPendingMilestone($("milestone-slot"));
 }
 
 // ── Rendering ─────────────────────────────────────────────────────────────────
@@ -594,6 +595,7 @@ async function runIssue(issue) {
     if (issue.jobId !== jobId) return; // cancelled and re-queued meanwhile
     if (res?.ok) {
       Object.assign(issue, { status: "done", ticket: res.ticket, truncated: !!res.truncated, historyId: res.historyId || null, copied: false, error: "" });
+      if (res.milestone) showPendingMilestone($("milestone-slot"));
     } else if (res?.cancelled) {
       Object.assign(issue, { status: "cancelled", error: "" });
     } else {

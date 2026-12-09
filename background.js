@@ -62,18 +62,49 @@ async function initializeDefaultSettings() {
 const GENERATION_STATE_KEY = "bugReporterGenerationState";
 const USAGE_STATS_KEY = "bugReporterUsageStats";
 
-// ── Session usage tracking ────────────────────────────────────────────────────
-// countTicket=false adds the tokens without counting a ticket (e.g. note refinement).
-async function recordUsage(tokenUsage, { countTicket = true } = {}) {
-  if (!tokenUsage?.total) return;
-  return new Promise((resolve) => {
-    chrome.storage.local.get(USAGE_STATS_KEY, (r) => {
-      const stats = r[USAGE_STATS_KEY] || { totalTokens: 0, ticketCount: 0 };
-      stats.totalTokens += tokenUsage.total;
-      if (countTicket) stats.ticketCount += 1;
-      chrome.storage.local.set({ [USAGE_STATS_KEY]: stats }, resolve);
-    });
+// ── Usage tracking & milestones ───────────────────────────────────────────────
+// All-time counters, local to this browser. countTicket=false adds tokens without
+// counting a ticket (refinements, issue splitting). Every generated ticket counts,
+// even if the provider reported no token usage. Batch tickets finish two at a
+// time, so every update goes through one chain — otherwise counts get lost.
+const MILESTONES_KEY = "bugReporterMilestones"; // { lastCelebrated, pending }
+let usageWriteChain = Promise.resolve();
+
+// Resolves to the milestone this ticket reached (50, 100, …) or null.
+function recordUsage(tokenUsage, { countTicket = true } = {}) {
+  const tokens = tokenUsage?.total || 0;
+  if (!countTicket && !tokens) return Promise.resolve(null);
+  const run = usageWriteChain.then(async () => {
+    const r = await chrome.storage.local.get([USAGE_STATS_KEY, MILESTONES_KEY]);
+    const stats = r[USAGE_STATS_KEY] || { totalTokens: 0, ticketCount: 0 };
+    const prevCount = stats.ticketCount || 0;
+    stats.totalTokens = (stats.totalTokens || 0) + tokens;
+    if (countTicket) stats.ticketCount = prevCount + 1;
+    const updates = { [USAGE_STATS_KEY]: stats };
+    let celebrate = null;
+    if (countTicket) {
+      const result = TicketUtils.evaluateMilestone(r[MILESTONES_KEY], prevCount, stats.ticketCount);
+      updates[MILESTONES_KEY] = result.state;
+      celebrate = result.celebrate;
+    }
+    await chrome.storage.local.set(updates);
+    return celebrate;
   });
+  usageWriteChain = run.catch((err) => console.warn("BugReporter: usage write failed:", err));
+  return run.catch(() => null);
+}
+
+// The popup/batch page call this once the celebration was shown or dismissed.
+function clearPendingMilestone() {
+  const run = usageWriteChain.then(async () => {
+    const r = await chrome.storage.local.get(MILESTONES_KEY);
+    const state = r[MILESTONES_KEY];
+    if (state && state.pending != null) {
+      await chrome.storage.local.set({ [MILESTONES_KEY]: { ...state, pending: null } });
+    }
+  });
+  usageWriteChain = run.catch(() => {});
+  return run;
 }
 
 async function getUsageStats() {
@@ -699,9 +730,16 @@ async function shortcutToggleMic(tab) {
     return;
   }
 
+  // With the popup open, it decides where the words go: the chat box while a
+  // ticket is on screen, otherwise the description.
+  if (await isPopupOpen()) {
+    chrome.runtime.sendMessage({ type: "SHORTCUT_TOGGLE_MIC" }).catch(() => {});
+    return;
+  }
+
   const session = await getSession();
   const existingText = session.note ? session.note + " " : "";
-  const res = await chrome.tabs.sendMessage(tab.id, { type: "START_MIC", existingText });
+  const res = await chrome.tabs.sendMessage(tab.id, { type: "START_MIC", existingText, target: "note" });
   if (!res?.success) await flashBadge("!", "#ef4444");
 }
 
@@ -750,7 +788,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === "MIC_TRANSCRIPT") {
-    persistTranscript(msg.text);
+    // Only the bug description is saved to the session. Chat feedback lives in
+    // the popup's chat box and must never overwrite the description.
+    if (msg.target !== "chat") persistTranscript(msg.text);
     return false;
   }
 
@@ -801,7 +841,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const ticket = result.text;
           const tokenUsage = result.tokenUsage || null;
           const truncated = !!result.truncated;
-          await recordUsage(tokenUsage);
+          const milestone = await recordUsage(tokenUsage);
           const historyId = await addHistoryEntry({
             ...historyFieldsFrom(history),
             source: "single",
@@ -820,11 +860,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             tokenUsage,
             truncated,
             historyId,
+            milestone,
             error: null
           });
           // Rejects (async) when the popup is closed — the result is already in
           // storage for the next open, so there's nothing to handle.
-          chrome.runtime.sendMessage({ type: "GENERATION_COMPLETE", generationId, ticket, tokenUsage, truncated, historyId }).catch(() => {});
+          chrome.runtime.sendMessage({ type: "GENERATION_COMPLETE", generationId, ticket, tokenUsage, truncated, historyId, milestone }).catch(() => {});
         })
         .catch(async (err) => {
           activeGenerationControllers.delete(generationId);
@@ -946,6 +987,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === "MILESTONE_SEEN") {
+    clearPendingMilestone().then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
   if (msg.type === "CLEAR_HISTORY") {
     withHistory((entries) => { entries.length = 0; })
       .then(() => sendResponse({ ok: true }))
@@ -969,7 +1015,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     batchControllers.set(jobId, controller);
     generateTicket({ ...payload, signal: controller.signal })
       .then(async (result) => {
-        await recordUsage(result.tokenUsage);
+        const milestone = await recordUsage(result.tokenUsage);
         const historyId = await addHistoryEntry({
           ...historyFieldsFrom(history),
           source: "batch",
@@ -980,7 +1026,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           model: result.model,
           tokenUsage: result.tokenUsage
         });
-        sendResponse({ ok: true, ticket: result.text, tokenUsage: result.tokenUsage, truncated: result.truncated, historyId });
+        sendResponse({ ok: true, ticket: result.text, tokenUsage: result.tokenUsage, truncated: result.truncated, historyId, milestone });
       })
       .catch((err) => sendResponse({ ok: false, cancelled: err.name === "AbortError", error: err.message }))
       .finally(() => batchControllers.delete(jobId));

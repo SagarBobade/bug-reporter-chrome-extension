@@ -123,6 +123,7 @@ const state = {
   isTranscriptUpdate: false, // Flag to distinguish transcript vs user edits
   gifBlobUrl: null, // Blob URL for GIF download (GIF NOT sent to AI)
   historyId: null, // History entry of the ticket on screen (refine/copy update it)
+  micTarget: "note", // "note" (description) or "chat" (Refine with AI) while recording
 };
 
 const MAX_SCREENSHOTS = 6;
@@ -459,6 +460,7 @@ const btnResultDeleteGif = $("btn-result-delete-gif");
 
 const noteInputWrap    = $("note-input-wrap");
 const btnClearNote     = $("btn-clear-note");
+const btnChatMic       = $("btn-chat-mic");
 
 // ── Auto-resize note textarea ────────────────────────────────────────────────
 // Grows with its content (typed or dictated) so the full text is visible, up to
@@ -802,6 +804,8 @@ function announceTicket(truncated, message) {
   } else {
     showToast(message, "success");
   }
+  // A ticket may just have reached a milestone (50, 100, 250, …).
+  showPendingMilestone($("milestone-slot"));
 }
 
 // Poll for generation completion
@@ -977,7 +981,7 @@ async function init() {
   noteInput.addEventListener("input",  () => {
     updateSteps(); updateGenerateBtn(); saveSession(); syncNoteInput();
     // Sync manual edits back to content script so speech appends to edited text
-    if (state.isListening && !state.isTranscriptUpdate) {
+    if (state.isListening && state.micTarget === "note" && !state.isTranscriptUpdate) {
       syncTranscriptToContentScript();
     }
   });
@@ -1019,6 +1023,9 @@ async function init() {
     }
   });
 
+  // A milestone reached while the popup was closed (e.g. from a batch)
+  showPendingMilestone($("milestone-slot"));
+
   // Recorded media: decoded off the critical path, then shown wherever it belongs
   const mediaChecks = [checkGifRecording()];
   if (state.videoRecordingEnabled) mediaChecks.push(checkVideoRecording());
@@ -1035,10 +1042,9 @@ async function checkMicState() {
       if (chrome.runtime.lastError) return;
       if (response?.listening) {
         state.isListening = true;
-        btnMic.classList.add("recording");
-        btnMic.textContent = "⏹️";
-        btnMic.title = "Stop recording";
-        startMicTimer();
+        state.micTarget = response.target === "chat" ? "chat" : "note";
+        setMicButtons(state.micTarget);
+        if (state.micTarget === "note") startMicTimer();
       }
     });
   } catch (e) { /* ignore */ }
@@ -1057,16 +1063,22 @@ function setupSpeechRecognition() {
       // listening:false is only sent on a real stop, so the timer stays continuous.
       state.isListening = msg.listening;
       if (msg.listening) {
-        btnMic.classList.add("recording");
-        btnMic.textContent = "⏹️";
-        btnMic.title = "Stop recording";
-        startMicTimer(); // no-op if already running; covers starts via keyboard shortcut
+        state.micTarget = msg.target === "chat" ? "chat" : "note";
+        setMicButtons(state.micTarget);
+        if (state.micTarget === "note") startMicTimer(); // no-op if already running; covers starts via keyboard shortcut
       } else {
-        btnMic.classList.remove("recording");
-        btnMic.textContent = "🎙️";
-        btnMic.title = "Record voice note";
+        setMicButtons(null);
         stopMicTimer(); // covers stops via keyboard shortcut
       }
+    }
+
+    if (msg.type === "MIC_TRANSCRIPT" && msg.target === "chat") {
+      // Dictated feedback: fill the chat box; sending stays a deliberate step.
+      state.isTranscriptUpdate = true;
+      chatInput.value = msg.text;
+      chatInput.scrollTop = chatInput.scrollHeight;
+      state.isTranscriptUpdate = false;
+      return;
     }
 
     if (msg.type === "MIC_TRANSCRIPT") {
@@ -1082,8 +1094,7 @@ function setupSpeechRecognition() {
 
     if (msg.type === "MIC_ERROR") {
       state.isListening = false;
-      btnMic.classList.remove("recording");
-      btnMic.textContent = "🎙️";
+      setMicButtons(null);
       stopMicTimer();
       if (msg.error === "not-allowed") {
         showError("Mic denied. Allow microphone access on this page and try again.");
@@ -1093,46 +1104,101 @@ function setupSpeechRecognition() {
     }
   });
 
-  // Mic button click handler
-  btnMic.addEventListener("click", async () => {
-    clearError();
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) {
-        showError("Cannot access this page for voice recording.");
-        return;
-      }
+  // Mic buttons: the description's and the chat's share one recognizer
+  btnMic.addEventListener("click", () => toggleMic("note"));
+  btnChatMic.addEventListener("click", () => toggleMic("chat"));
 
-      // Check if it's a restricted page
-      if (tab.url.startsWith("chrome://") || tab.url.startsWith("chrome-extension://")) {
-        showError("Voice recording doesn't work on Chrome internal pages. Navigate to a website first.");
-        return;
-      }
-
-      const messageType = state.isListening ? "STOP_MIC" : "START_MIC";
-      const payload = messageType === "START_MIC"
-        ? { type: messageType, existingText: noteInput.value ? noteInput.value + " " : "" }
-        : { type: messageType };
-
-      chrome.tabs.sendMessage(tab.id, payload, (response) => {
-        if (chrome.runtime.lastError) {
-          showError("Could not connect to page. Try refreshing the page.");
-          return;
-        }
-        if (!response?.success && messageType === "START_MIC") {
-          showError(response?.error || "Failed to start recording.");
-          return;
-        }
-        if (messageType === "START_MIC") {
-          startMicTimer();
-        } else {
-          stopMicTimer();
-        }
-      });
-    } catch (err) {
-      showError("Failed to toggle mic: " + err.message);
+  // Keyboard shortcut while the popup is open: chat box when a ticket is on screen
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.type === "SHORTCUT_TOGGLE_MIC") {
+      toggleMic(resultPanel.classList.contains("visible") ? "chat" : "note");
     }
   });
+}
+
+// Shows which field is recording ("note", "chat" or null for none).
+function setMicButtons(target) {
+  const on = (btn, recording, idleTitle) => {
+    btn.classList.toggle("recording", recording);
+    btn.textContent = recording ? "⏹️" : "🎙️";
+    btn.title = recording ? "Stop recording" : idleTitle;
+    btn.setAttribute("aria-label", btn.title);
+    btn.setAttribute("aria-pressed", String(recording));
+  };
+  on(btnMic, target === "note", "Record voice note");
+  on(btnChatMic, target === "chat", "Dictate feedback");
+}
+
+async function getActiveWebTab() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) throw new Error("Cannot access this page for voice recording.");
+  if (tab.url.startsWith("chrome://") || tab.url.startsWith("chrome-extension://")) {
+    throw new Error("Voice recording doesn't work on Chrome internal pages. Navigate to a website first.");
+  }
+  return tab;
+}
+
+function sendToTab(tabId, message) {
+  return new Promise((resolve, reject) => {
+    chrome.tabs.sendMessage(tabId, message, (response) => {
+      if (chrome.runtime.lastError) reject(new Error("Could not connect to page. Try refreshing the page."));
+      else resolve(response);
+    });
+  });
+}
+
+// Waits (briefly) until the page's recognizer has really stopped, so a new
+// recording for the other field can start.
+async function waitForMicStopped(tabId, ms = 2000) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    const res = await sendToTab(tabId, { type: "CHECK_MIC_STATE" }).catch(() => null);
+    if (!res?.listening) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
+}
+
+// Starts or stops dictation into "note" or "chat". Starting one field while
+// the other is recording stops the other first.
+async function toggleMic(target) {
+  clearError();
+  try {
+    const tab = await getActiveWebTab();
+    if (state.isListening) {
+      const switching = state.micTarget !== target;
+      await sendToTab(tab.id, { type: "STOP_MIC" });
+      stopMicTimer();
+      if (!switching) return;
+      if (!(await waitForMicStopped(tab.id))) return;
+    }
+    const field = target === "chat" ? chatInput : noteInput;
+    const res = await sendToTab(tab.id, {
+      type: "START_MIC",
+      target,
+      existingText: field.value ? field.value + " " : ""
+    });
+    if (!res?.success) throw new Error(res?.error || "Failed to start recording.");
+    state.micTarget = target;
+    if (target === "note") startMicTimer();
+  } catch (err) {
+    const msg = err.message.startsWith("Could not") || err.message.startsWith("Voice") || err.message.startsWith("Cannot")
+      ? err.message
+      : "Failed to toggle mic: " + err.message;
+    if (target === "chat") showToast(msg, "error", 4000); else showError(msg);
+  }
+}
+
+// Stops chat dictation (e.g. right before sending), so late words can't
+// refill the box after it was cleared.
+async function stopChatDictation() {
+  if (!state.isListening || state.micTarget !== "chat") return;
+  try {
+    const tab = await getActiveWebTab();
+    await sendToTab(tab.id, { type: "STOP_MIC" });
+  } catch (e) { /* page gone — nothing to stop */ }
+  state.isListening = false;
+  setMicButtons(null);
 }
 
 // ── Mic recording timer ──────────────────────────────────────────────────────
@@ -2320,17 +2386,25 @@ authBadge.addEventListener("click", () => {
 });
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-// Sync user edits back to content script's finalTranscript during recording
+// Sync user edits back to content script's finalTranscript during recording,
+// from whichever field is being dictated into.
 async function syncTranscriptToContentScript() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id) return;
+    const field = state.micTarget === "chat" ? chatInput : noteInput;
     chrome.tabs.sendMessage(tab.id, {
       type: "SYNC_TRANSCRIPT",
-      text: noteInput.value + " "
+      text: field.value + " "
     });
   } catch (e) { /* ignore */ }
 }
+
+chatInput.addEventListener("input", () => {
+  if (state.isListening && state.micTarget === "chat" && !state.isTranscriptUpdate) {
+    syncTranscriptToContentScript();
+  }
+});
 
 function setLoading(on) {
   btnGenerate.disabled = on;
@@ -2541,6 +2615,7 @@ function cancelChatRefine({ silent = false } = {}) {
 
 btnImprove.addEventListener("click", async () => {
   if (activeChatRefine) { cancelChatRefine(); return; }
+  await stopChatDictation(); // words after Send must not refill the box
   const feedback = chatInput.value.trim();
   if (!feedback) return;
   if (!resultTextarea.value) return;

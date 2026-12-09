@@ -6,7 +6,7 @@ const ANNOTATION_DATA_KEY = "bugReporterAnnotationData";
 const state = {
   originalImage: null,
   currentTool: "draw",
-  color: "#ff6b35",
+  color: "#EF4444", // Red — see PALETTE
   fontSize: 48, // Maximum font size by default
   lineWidth: 12, // Derived from fontSize
   isDrawing: false,
@@ -506,7 +506,7 @@ class TextAnnotation extends Annotation {
     ctx.lineJoin = "round";
     ctx.miterLimit = 2;
     ctx.lineWidth = Math.max(3, this.fontSize * 0.08);
-    ctx.strokeStyle = "rgba(0,0,0,0.6)";
+    ctx.strokeStyle = isDarkColor(this.color) ? "rgba(255,255,255,0.75)" : "rgba(0,0,0,0.6)";
     ctx.strokeText(this.text, this.x, this.y);
     ctx.fillStyle = this.color;
     ctx.fillText(this.text, this.x, this.y);
@@ -531,11 +531,38 @@ class TextAnnotation extends Annotation {
   }
 }
 
+// ── Palette ──────────────────────────────────────────────────────────────────
+// A fixed set of annotation colors instead of a free color picker: clear on
+// typical screenshots, consistent across reports. Keys 1–9 and 0 pick them.
+const PALETTE = [
+  { name: "Red",    hex: "#EF4444", key: "1" },
+  { name: "Orange", hex: "#F97316", key: "2" },
+  { name: "Yellow", hex: "#FACC15", key: "3" },
+  { name: "Green",  hex: "#22C55E", key: "4" },
+  { name: "Teal",   hex: "#14B8A6", key: "5" },
+  { name: "Blue",   hex: "#3B82F6", key: "6" },
+  { name: "Purple", hex: "#8B5CF6", key: "7" },
+  { name: "Pink",   hex: "#EC4899", key: "8" },
+  { name: "Black",  hex: "#111827", key: "9" },
+  { name: "White",  hex: "#FFFFFF", key: "0" },
+];
+const COLOR_STORAGE_KEY = "bugReporterAnnotateColor";
+
+// Relative luminance check, used to pick a contrasting outline for text.
+function isDarkColor(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return false;
+  const n = parseInt(m[1], 16);
+  const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return L < 0.2;
+}
+
 // ── DOM refs ─────────────────────────────────────────────────────────────────
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
 const canvasWrapper = document.querySelector(".canvas-wrapper");
-const colorPicker = document.getElementById("color-picker");
+const swatchesEl = document.getElementById("swatches");
 const cropOverlay = document.getElementById("crop-overlay");
 const cropSelection = document.getElementById("crop-selection");
 const instructions = document.getElementById("instructions");
@@ -783,10 +810,12 @@ function setupToolbar() {
     });
   });
 
-  // Color picker
-  colorPicker.addEventListener("input", (e) => {
-    state.color = e.target.value;
-  });
+  // Color palette
+  renderSwatches();
+  chrome.storage.local.get(COLOR_STORAGE_KEY).then((r) => {
+    const saved = PALETTE.find((p) => p.hex === r?.[COLOR_STORAGE_KEY]);
+    if (saved) setColor(saved.hex, { remember: false, recolorSelection: false });
+  }).catch(() => {});
 
   // Undo/Redo buttons
   document.getElementById("btn-undo").addEventListener("click", undo);
@@ -912,6 +941,45 @@ function updateInstructions() {
 }
 
 // ── Canvas Setup ─────────────────────────────────────────────────────────────
+// ── Color palette ────────────────────────────────────────────────────────────
+function renderSwatches() {
+  swatchesEl.replaceChildren();
+  for (const c of PALETTE) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "swatch";
+    b.style.background = c.hex;
+    b.dataset.hex = c.hex;
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-label", c.name);
+    b.title = `${c.name} (${c.key})`;
+    b.addEventListener("click", () => setColor(c.hex));
+    swatchesEl.appendChild(b);
+  }
+  markActiveSwatch();
+}
+
+function markActiveSwatch() {
+  swatchesEl.querySelectorAll(".swatch").forEach((b) => {
+    const on = b.dataset.hex === state.color;
+    b.setAttribute("aria-checked", String(on));
+    b.tabIndex = on ? 0 : -1;
+  });
+}
+
+// Sets the color for new marks. With a shape selected, recolors it too.
+function setColor(hex, { remember = true, recolorSelection = true } = {}) {
+  state.color = hex;
+  markActiveSwatch();
+  if (remember) chrome.storage.local.set({ [COLOR_STORAGE_KEY]: hex }).catch(() => {});
+  const sel = state.selectedAnnotation;
+  if (recolorSelection && sel && sel.type !== "blur" && sel.color !== hex) {
+    sel.color = hex;
+    redrawCanvas();
+    saveHistory();
+  }
+}
+
 function isTextInputActive() {
   return document.activeElement && document.activeElement.tagName === "INPUT" && document.activeElement.classList.contains("annotation-text-input");
 }
@@ -1394,6 +1462,21 @@ function handleCropEnd(e) {
 function setupKeyboard() {
   document.addEventListener("keydown", (e) => {
     if (isTextInputActive()) return;
+
+    // 1–9, 0 pick a palette color (no modifiers, so Ctrl/Cmd shortcuts are untouched)
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      const c = PALETTE.find((p) => p.key === e.key);
+      if (c) { e.preventDefault(); setColor(c.hex); return; }
+    }
+    // ←/→ move between swatches when one has focus (radio-group behaviour)
+    if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && document.activeElement?.classList.contains("swatch")) {
+      e.preventDefault();
+      const i = PALETTE.findIndex((p) => p.hex === state.color);
+      const next = PALETTE[(i + (e.key === "ArrowRight" ? 1 : PALETTE.length - 1)) % PALETTE.length];
+      setColor(next.hex);
+      swatchesEl.querySelector(`[data-hex="${next.hex}"]`)?.focus();
+      return;
+    }
 
     // Ctrl+Z or Cmd+Z for undo
     if ((e.ctrlKey || e.metaKey) && e.key === "z" && !e.shiftKey) {

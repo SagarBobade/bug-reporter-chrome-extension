@@ -1383,6 +1383,7 @@
 
 <!-- ── Main ──────────────────────────────────────────────── -->
 <div class="main">
+  <div id="milestone-slot"></div>
 
   <!-- Capture panel -->
   <div id="capture-panel">
@@ -1613,7 +1614,8 @@
       <div class="section-label" style="margin-bottom: 6px;">Refine with AI</div>
       <div id="chat-history" class="chat-history"></div>
       <div class="chat-input-row">
-        <textarea id="chat-input" class="chat-input" placeholder="e.g. Make it shorter, add more steps, focus on the login issue..." rows="2"></textarea>
+        <textarea id="chat-input" class="chat-input" placeholder="e.g. Make it shorter, add more steps, focus on the login issue... (or dictate)" rows="2"></textarea>
+        <button id="btn-chat-mic" class="btn-mic btn-chat-mic" title="Dictate feedback" aria-label="Dictate feedback" aria-pressed="false">🎙️</button>
         <button id="btn-improve" class="btn-improve" title="Send feedback to AI" aria-label="Send feedback to AI">
           <span>↑</span>
         </button>

@@ -50,9 +50,11 @@ function render() {
 // ── Tiles ─────────────────────────────────────────────────────────────────────
 function renderTiles(ins) {
   $("t-generated").textContent = nf.format(ins.generated);
-  $("t-generated-sub").textContent = usage.ticketCount > ins.generated
-    ? `${nf.format(usage.ticketCount)} all time`
-    : "in history";
+  const allTime = usage.ticketCount || 0;
+  const next = TicketUtils.nextMilestoneAfter(allTime);
+  $("t-generated-sub").textContent =
+    (allTime > ins.generated ? `${nf.format(allTime)} all time · ` : "") +
+    `next milestone at ${nf.format(next)} (${nf.format(next - allTime)} to go)`;
   $("t-copied").textContent = ins.generated ? `${Math.round(ins.copyRate * 100)}%` : "—";
   $("t-copied-sub").textContent = `${nf.format(ins.copied)} of ${nf.format(ins.generated)} tickets`;
   $("t-week").textContent = nf.format(ins.last7Days);

@@ -1,7 +1,7 @@
 # BugReporter — Knowledge Base
 
 Reference for how this Chrome extension works: features, files, data flow, UI/UX and known quirks.
-Snapshot of **v1.5.0** (`manifest.json`). Plain JavaScript, no build step, no framework. Unit tests run with `npm test` (Node's built-in runner, no dependencies).
+Snapshot of **v1.6.0** (`manifest.json`). Plain JavaScript, no build step, no framework. Unit tests run with `npm test` (Node's built-in runner, no dependencies).
 
 > `README.md` is the user-facing guide. This file covers the internals.
 
@@ -104,6 +104,7 @@ Contexts communicate in two ways:
 | `bugReporterVideoRecording` | popup.js, recorder.js | popup.js | `{targetTabId, captureDelay}` → `{videoBlobBase64, videoMimeType, videoExtension, transcript, transcriptAdded, trimMetadata?}` |
 | `bugReporterHistory` | background.js (serialized `withHistory` chain) | history.js | Array of entries `{id, createdAt, source: single\|batch, summary, ticket, note, pageUrl, site, severity, component, provider, model, tokens, screenshotCount, hasVideo, hasGif, thumbnail (JPEG ~240px), copiedAt, copyCount}`. Pruned to 200 and `historyRetentionDays` (default 90, 0 = no limit) on every write |
 | `bugReporterBatch` | batch.js | batch.js | `{target {tabId,pageUrl,pageTitle}, env, rawText, pool[dataUrl], issues[{id, include, title, details, duplicateOf (issue id), shots[pool idx], pageUrl, status, ticket, error, truncated, historyId, copied}], phase: input\|review\|results}` |
+| `bugReporterMilestones` | background.js (`recordUsage`, serialized) | popup/batch/history | `{lastCelebrated, pending}`. Series 50, 100, 250, 500, 1000, then every 1000 (`evaluateMilestone`). Missing state = first run of this version: the current count counts as celebrated, so existing users start from their next milestone |
 | `bugReporterBatchLaunch` | popup.js | batch.js | `{targetTabId, pageUrl, pageTitle, at}` written when the popup opens the batch page |
 | `bugReporterGifRecording` | background (on behalf of offscreen) | popup.js | `{isRecording, rendering, startTime}` → `{gifBlobBase64, completed}` or `{error}` |
 
@@ -120,6 +121,8 @@ Contexts communicate in two ways:
 | `GENERATION_COMPLETE` | bg → popup | Push notification of result (popup may be closed) |
 | `GET_USAGE_STATS` | popup → bg | Cumulative token stats |
 | `IMPROVE_TICKET` | popup → bg | Chat refinement (synchronous reply) |
+| `MILESTONE_SEEN` | popup/batch → bg | Clears `bugReporterMilestones.pending` after the celebration card was acted on or dismissed |
+| `SHORTCUT_TOGGLE_MIC` | bg → popup | Mic shortcut while the popup is open: popup dictates into the chat box when a ticket is on screen, else the description |
 | `CANCEL_REQUEST` | popup → bg | `{requestId}` — aborts a refine (`REFINE_NOTE` / `IMPROVE_TICKET` sent with that `requestId`); the request then replies `{ok:false, cancelled:true}`. `{ok:false}` if nothing was running |
 | `SPLIT_ISSUES` | batch → bg | `{text}` → `{issues:[{title, details, duplicateOf}]}`. JSON mode where the provider supports it; parsed by `parseIssueList` (max 15) |
 | `GENERATE_BATCH_TICKET` | batch → bg | `{jobId, payload, history}` → `{ticket, tokenUsage, truncated, historyId}` directly (no generation-state polling; doesn't touch the popup's state). The page runs 2 at a time |
@@ -177,7 +180,7 @@ Contexts communicate in two ways:
 ### Screenshot annotation (`annotate.js`)
 - Popup stores `{screenshot, returnTabId, editIndex?}` → opens `annotate.html`.
 - Canvas is at full image resolution and CSS-scaled to fit. `baseCanvas` holds the raster base, and annotations are objects drawn on top.
-- Tools: **draw** (freehand), **arrow** (Shift snaps to 45°), **rect**, **roundrect** (rounded corners; radius = ¼ of the short side, capped), **ellipse** (always drawn as a circle, then 8 handles stretch it into an oval; hit-test is the oval, not its box), **highlight** (thick, ~38% alpha), **text** (inline input, double-click to edit, resizable), **blur** (`BlurAnnotation`, a box shape that pixelates the base layer beneath it, block size ≥ 14 px; movable/resizable until committed), **crop**. Color picker, default `#ff6b35`.
+- Tools: **draw** (freehand), **arrow** (Shift snaps to 45°), **rect**, **roundrect** (rounded corners; radius = ¼ of the short side, capped), **ellipse** (always drawn as a circle, then 8 handles stretch it into an oval; hit-test is the oval, not its box), **highlight** (thick, ~38% alpha), **text** (inline input, double-click to edit, resizable), **blur** (`BlurAnnotation`, a box shape that pixelates the base layer beneath it, block size ≥ 14 px; movable/resizable until committed), **crop**. Fixed 10-color palette (`PALETTE` in annotate.js: Red default, Orange, Yellow, Green, Teal, Blue, Purple, Pink, Black, White), keys 1–9/0, ←/→ within the swatch group; picking a color with a shape selected recolors it; last color remembered in `bugReporterAnnotateColor`. Text gets a light outline when its color is dark.
 - Annotation classes: `Annotation` → `RectAnnotation` (→ `BoxShapeAnnotation` → `RoundRectAnnotation`, `EllipseAnnotation`), `ArrowAnnotation`, `DrawingAnnotation`, `TextAnnotation`. `BoxShapeAnnotation` adds n/s/e/w edge handles and flips cleanly when an edge is dragged past the opposite one. They are selectable, movable and resizable. Enter commits to base, Delete removes.
 - History: up to 30 JSON snapshots (base PNG + annotations). Ctrl/Cmd+Z undo, Ctrl+Y / Cmd+Shift+Z redo.
 - Crop rasterizes the current canvas and **drops uncommitted annotations**.

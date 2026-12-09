@@ -6,6 +6,10 @@ let finalTranscript = "";
 let userStopped = false; // true only when STOP_MIC was explicitly requested
 let isStarting = false;  // guards the async settings read between START_MIC and recognition.start()
 let cancelPendingStart = false; // STOP_MIC arrived during that read
+// Which popup field the words are for: "note" (bug description) or "chat"
+// (Refine with AI). Echoed on every message so the popup and the background
+// route the transcript to the right place.
+let micTarget = "note";
 
 const DEFAULT_VOICE_LANGUAGE = "en-US";
 
@@ -36,7 +40,7 @@ function restartRecognition() {
     } catch (err) {
       // Already running or transiently unable to start — treat as a real stop.
       isListening = false;
-      chrome.runtime.sendMessage({ type: "MIC_STATE", listening: false });
+      chrome.runtime.sendMessage({ type: "MIC_STATE", listening: false, target: micTarget });
     }
   }, 300);
 }
@@ -56,10 +60,11 @@ function startRecognition(SR, lang, msg, sendResponse) {
 
   finalTranscript = msg.existingText || "";
   userStopped = false;
+  micTarget = msg.target === "chat" ? "chat" : "note";
 
   recognition.onstart = () => {
     isListening = true;
-    chrome.runtime.sendMessage({ type: "MIC_STATE", listening: true });
+    chrome.runtime.sendMessage({ type: "MIC_STATE", listening: true, target: micTarget });
   };
 
   recognition.onresult = (event) => {
@@ -78,7 +83,8 @@ function startRecognition(SR, lang, msg, sendResponse) {
     chrome.runtime.sendMessage({
       type: "MIC_TRANSCRIPT",
       text: cleanTranscript(finalTranscript + interim),
-      isFinal: false
+      isFinal: false,
+      target: micTarget
     });
   };
 
@@ -94,9 +100,10 @@ function startRecognition(SR, lang, msg, sendResponse) {
     chrome.runtime.sendMessage({
       type: "MIC_TRANSCRIPT",
       text: cleanTranscript(finalTranscript),
-      isFinal: true
+      isFinal: true,
+      target: micTarget
     });
-    chrome.runtime.sendMessage({ type: "MIC_STATE", listening: false });
+    chrome.runtime.sendMessage({ type: "MIC_STATE", listening: false, target: micTarget });
   };
 
   recognition.onerror = (e) => {
@@ -108,9 +115,10 @@ function startRecognition(SR, lang, msg, sendResponse) {
     userStopped = true;
     chrome.runtime.sendMessage({
       type: "MIC_ERROR",
-      error: e.error
+      error: e.error,
+      target: micTarget
     });
-    chrome.runtime.sendMessage({ type: "MIC_STATE", listening: false });
+    chrome.runtime.sendMessage({ type: "MIC_STATE", listening: false, target: micTarget });
   };
 
   try {
@@ -148,7 +156,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (cancelPendingStart) {
         cancelPendingStart = false;
         sendResponse({ success: true, cancelled: true });
-        chrome.runtime.sendMessage({ type: "MIC_STATE", listening: false });
+        chrome.runtime.sendMessage({ type: "MIC_STATE", listening: false, target: msg.target === "chat" ? "chat" : "note" });
         return;
       }
       startRecognition(SR, lang, msg, sendResponse);
@@ -173,6 +181,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === "CHECK_MIC_STATE") {
-    sendResponse({ listening: isListening });
+    sendResponse({ listening: isListening, target: micTarget });
   }
 });
