@@ -40,6 +40,7 @@ function newBatch(launch, sessionShots) {
     },
     env: null,
     rawText: "",
+    rawTextSpoken: false, // some of rawText was dictated — the split prompt adapts
     pool: (sessionShots || []).slice(0, MAX_POOL),
     issues: [],
     phase: "input"
@@ -60,7 +61,12 @@ function newIssue(fields = {}) {
     error: "",
     truncated: false,
     historyId: null,
-    copied: false
+    copied: false,
+    // Refine with AI (per ticket)
+    chat: [],             // [{ role: "user" | "ai", content }]
+    refineOpen: false,
+    refineDraft: "",
+    refinePending: null   // feedback in flight; restored to the input if the page reloads
   };
 }
 
@@ -92,6 +98,17 @@ async function init() {
 
   // Requests can't survive a reload of this page — offer a retry instead.
   for (const issue of batch.issues) {
+    // Older saved batches predate refine: fill in its fields.
+    issue.chat = issue.chat || [];
+    issue.refineDraft = issue.refineDraft || "";
+    if (issue.refinePending) {
+      // A refine was running when the page closed: put the message back.
+      const last = issue.chat[issue.chat.length - 1];
+      if (last && last.role === "user" && last.content === issue.refinePending) issue.chat.pop();
+      if (!issue.refineDraft) issue.refineDraft = issue.refinePending;
+      issue.refinePending = null;
+      issue.refineOpen = true;
+    }
     if (issue.status === "generating" || issue.status === "queued") {
       issue.status = "failed";
       issue.error = "Interrupted because this page was closed or reloaded. Retry to generate it.";
@@ -383,12 +400,15 @@ function buildResultCard(issue) {
     copy.textContent = "Copy";
     copy.addEventListener("click", () => copyOne(issue));
     head.appendChild(copy);
+
   }
   if (issue.status === "failed" || issue.status === "cancelled" || issue.status === "done") {
     const retry = document.createElement("button");
     retry.className = "btn btn-ghost btn-sm";
     retry.textContent = issue.status === "done" ? "Regenerate" : "Retry";
     retry.addEventListener("click", () => {
+      // A refine still running would overwrite the regenerated ticket.
+      if (activeRefines.has(issue.id)) cancelRefine(issue, { silent: true });
       queue([issue]);
     });
     head.appendChild(retry);
@@ -407,6 +427,7 @@ function buildResultCard(issue) {
       warn.textContent = "The AI hit its output limit, so this ticket may be cut off. Check the end or regenerate.";
       card.appendChild(warn);
     }
+    card.appendChild(issue.refineOpen ? buildRefinePanel(issue) : buildRefineBar(issue));
   } else if (issue.error && (issue.status === "failed" || issue.status === "cancelled")) {
     const err = document.createElement("div");
     err.className = "result-error";
@@ -414,6 +435,245 @@ function buildResultCard(issue) {
     card.appendChild(err);
   }
   return card;
+}
+
+function cardEl(issue) {
+  return document.querySelector(`.result[data-id="${issue.id}"]`);
+}
+
+// ── Refine with AI (per ticket) ───────────────────────────────────────────────
+// Same behaviour as the popup's "Refine with AI": feedback (typed or dictated)
+// rewrites this ticket; ■ stops a running refine and returns the message to the
+// input; the ticket's history entry is updated by the background.
+const activeRefines = new Map(); // issueId -> { requestId, cancelled, feedback }
+
+function setRefineOpen(issue, open) {
+  issue.refineOpen = open;
+  if (!open) stopRefineDictation();
+  save();
+  rerenderResult(issue);
+  if (open) cardEl(issue)?.querySelector(".refine-input")?.focus();
+}
+
+// Closed state: one clear call to action at the bottom of each ready ticket.
+function buildRefineBar(issue) {
+  const bar = document.createElement("button");
+  bar.type = "button";
+  bar.className = "refine-bar";
+  bar.setAttribute("aria-expanded", "false");
+  const label = document.createElement("span");
+  label.className = "refine-bar-label";
+  label.textContent = "✨ Refine with AI";
+  const hint = document.createElement("span");
+  hint.className = "refine-bar-hint";
+  hint.textContent = issue.chat.length
+    ? `${issue.chat.filter((m) => m.role === "user").length} change(s) so far · continue`
+    : "Tell the AI what to change: shorter, more steps, different wording…";
+  bar.append(label, hint);
+  bar.addEventListener("click", () => setRefineOpen(issue, true));
+  return bar;
+}
+
+function buildRefinePanel(issue) {
+  const running = activeRefines.has(issue.id);
+  const panel = document.createElement("div");
+  panel.className = "refine-panel";
+
+  const top = document.createElement("div");
+  top.className = "refine-top";
+  const heading = document.createElement("span");
+  heading.className = "refine-heading";
+  heading.textContent = "✨ Refine with AI";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "refine-close";
+  close.textContent = "✕";
+  close.title = running ? "Close (the refine keeps running)" : "Close";
+  close.setAttribute("aria-label", "Close Refine with AI");
+  close.setAttribute("aria-expanded", "true");
+  close.addEventListener("click", () => setRefineOpen(issue, false));
+  top.append(heading, close);
+  panel.appendChild(top);
+
+  if (issue.chat.length) {
+    const chat = document.createElement("div");
+    chat.className = "refine-chat";
+    chat.setAttribute("aria-live", "polite");
+    for (const m of issue.chat) {
+      const msg = document.createElement("div");
+      msg.className = `refine-msg ${m.role === "user" ? "user" : "ai"}`;
+      msg.textContent = m.content;
+      chat.appendChild(msg);
+    }
+    if (running) {
+      const wait = document.createElement("div");
+      wait.className = "refine-msg ai pending";
+      wait.textContent = "Refining…";
+      chat.appendChild(wait);
+    }
+    panel.appendChild(chat);
+  }
+
+  const row = document.createElement("div");
+  row.className = "refine-row";
+  const input = document.createElement("textarea");
+  input.className = "refine-input";
+  input.rows = 2;
+  input.placeholder = "e.g. Make it shorter, add a step for login, mention it only happens in Safari… (or dictate)";
+  input.setAttribute("aria-label", `Feedback for ticket ${issueNumber(issue.id)}`);
+  input.value = issue.refineDraft || "";
+  input.addEventListener("input", () => { issue.refineDraft = input.value; save(); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (!activeRefines.has(issue.id)) refineTicket(issue);
+    }
+  });
+
+  const mic = document.createElement("button");
+  mic.type = "button";
+  const dictatingHere = refineDictation?.isListening && refineDictTarget === issue.id;
+  mic.className = "btn btn-secondary btn-sm refine-mic" + (dictatingHere ? " recording" : "");
+  mic.textContent = dictatingHere ? "■" : "🎙";
+  mic.title = dictatingHere ? "Stop dictating" : "Dictate feedback";
+  mic.setAttribute("aria-label", mic.title);
+  mic.setAttribute("aria-pressed", String(!!dictatingHere));
+  mic.disabled = running;
+  mic.addEventListener("click", () => toggleRefineDictation(issue));
+
+  const send = document.createElement("button");
+  send.type = "button";
+  send.className = "btn btn-sm refine-send" + (running ? " stop" : " btn-primary");
+  send.textContent = running ? "■ Stop" : "Refine";
+  send.title = running ? "Stop refining" : "Send feedback to AI";
+  send.setAttribute("aria-label", send.title);
+  send.addEventListener("click", () => refineTicket(issue));
+
+  row.append(input, mic, send);
+  panel.appendChild(row);
+  return panel;
+}
+
+async function refineTicket(issue) {
+  if (activeRefines.has(issue.id)) { cancelRefine(issue); return; }
+  stopRefineDictation();
+  const input = cardEl(issue)?.querySelector(".refine-input");
+  const feedback = (input?.value ?? issue.refineDraft ?? "").trim();
+  if (!feedback || !issue.ticket) return;
+
+  // History *before* this message: the background sends `feedback` separately.
+  const priorHistory = issue.chat.slice();
+  issue.chat.push({ role: "user", content: feedback });
+  issue.refineDraft = "";
+  issue.refinePending = feedback;
+  const run = { requestId: `brefine-${issue.id}-${Date.now().toString(36)}`, cancelled: false, feedback };
+  activeRefines.set(issue.id, run);
+  save(true);
+  rerenderResult(issue);
+
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: "IMPROVE_TICKET",
+      requestId: run.requestId,
+      payload: {
+        currentTicket: issue.ticket,
+        feedback,
+        chatHistory: priorHistory,
+        screenshots: issue.shots.map((i) => batch.pool[i]).filter(Boolean),
+        historyId: issue.historyId
+      }
+    });
+    if (run.cancelled || res?.cancelled) return; // stopped — ignore late replies
+    if (res?.ok && res.ticket) {
+      issue.ticket = res.ticket;
+      issue.truncated = !!res.truncated;
+      issue.copied = false; // the copy on the clipboard is now out of date
+      issue.chat.push({ role: "ai", content: "Ticket updated ✓" });
+      showToast(res.truncated
+        ? "The AI hit its output limit — the ticket may be cut off. Check the end."
+        : `Ticket #${issueNumber(issue.id)} updated`, res.truncated ? "warning" : "success");
+    } else {
+      issue.chat.push({ role: "ai", content: "Error: " + (res?.error || "Failed") });
+      showToast("Refine failed: " + (res?.error || "Failed"), "error", 5000);
+    }
+  } catch (e) {
+    if (run.cancelled) return;
+    issue.chat.push({ role: "ai", content: "Error: " + e.message });
+    showToast("Refine failed: " + e.message, "error", 5000);
+  } finally {
+    if (activeRefines.get(issue.id) === run) {
+      activeRefines.delete(issue.id);
+      issue.refinePending = null;
+      save(true);
+      rerenderResult(issue);
+      cardEl(issue)?.querySelector(".refine-input")?.focus();
+    }
+  }
+}
+
+// Stops a running refine the same way the popup does: the ticket is unchanged
+// and the unanswered message goes back into the input.
+function cancelRefine(issue, { silent = false } = {}) {
+  const run = activeRefines.get(issue.id);
+  if (!run || run.cancelled) return;
+  run.cancelled = true;
+  chrome.runtime.sendMessage({ type: "CANCEL_REQUEST", requestId: run.requestId }).catch(() => {});
+  activeRefines.delete(issue.id);
+  issue.refinePending = null;
+  if (!silent) {
+    const last = issue.chat[issue.chat.length - 1];
+    if (last && last.role === "user" && last.content === run.feedback) issue.chat.pop();
+    if (!issue.refineDraft) issue.refineDraft = run.feedback;
+    showToast("Refining cancelled — ticket unchanged", "info");
+  }
+  save(true);
+  rerenderResult(issue);
+}
+
+function cancelAllRefines() {
+  for (const issue of batch.issues) if (activeRefines.has(issue.id)) cancelRefine(issue, { silent: true });
+}
+
+// Dictation into one ticket's feedback box (one at a time on this page).
+let refineDictation = null;
+let refineDictTarget = null;
+let refineDictBase = "";
+
+async function toggleRefineDictation(issue) {
+  if (!refineDictation) {
+    const { bugReporterSettings: st } = await chrome.storage.local.get("bugReporterSettings");
+    refineDictation = createDictation({
+      lang: st?.voiceLanguage || "en-US",
+      onText: (transcript) => {
+        const target = batch.issues.find((x) => x.id === refineDictTarget);
+        if (!target) return;
+        target.refineDraft = [refineDictBase.trim(), transcript].filter(Boolean).join(" ");
+        const box = cardEl(target)?.querySelector(".refine-input");
+        if (box) { box.value = target.refineDraft; box.scrollTop = box.scrollHeight; }
+        save();
+      },
+      onState: () => {
+        const target = batch.issues.find((x) => x.id === refineDictTarget);
+        if (target) rerenderResult(target);
+      },
+      onError: (message) => showToast(message, "error", 6000)
+    });
+  }
+  const sameTarget = refineDictTarget === issue.id;
+  if (refineDictation.isListening) {
+    refineDictation.stop();
+    if (sameTarget) return;
+  }
+  stopDictation(); // the Describe step's dictation, if somehow still running
+  const previous = batch.issues.find((x) => x.id === refineDictTarget);
+  refineDictTarget = issue.id;
+  if (previous && previous !== issue) rerenderResult(previous);
+  refineDictBase = cardEl(issue)?.querySelector(".refine-input")?.value || issue.refineDraft || "";
+  await refineDictation.start();
+}
+
+function stopRefineDictation() {
+  if (refineDictation?.isListening) refineDictation.stop();
 }
 
 function rerenderResult(issue) {
@@ -435,7 +695,7 @@ function updateProgress() {
   $("btn-cancel").hidden = !working;
   $("btn-copy-all").disabled = !n("done");
   $("btn-export-csv").disabled = !n("done");
-  $("btn-back-review").disabled = !!working;
+  $("btn-back-review").disabled = !!working || activeRefines.size > 0;
 }
 
 // ── Pool ──────────────────────────────────────────────────────────────────────
@@ -485,7 +745,7 @@ async function splitWithAI() {
   btn.disabled = true;
   btn.textContent = "Splitting…";
   try {
-    const res = await chrome.runtime.sendMessage({ type: "SPLIT_ISSUES", text });
+    const res = await chrome.runtime.sendMessage({ type: "SPLIT_ISSUES", text, spoken: !!batch.rawTextSpoken });
     if (!res?.ok) throw new Error(res?.error || "Unknown error");
     const issues = res.issues.map((x) => newIssue(x));
     // duplicateOf comes back as a 1-based position; store the issue id instead.
@@ -594,7 +854,7 @@ async function runIssue(issue) {
     });
     if (issue.jobId !== jobId) return; // cancelled and re-queued meanwhile
     if (res?.ok) {
-      Object.assign(issue, { status: "done", ticket: res.ticket, truncated: !!res.truncated, historyId: res.historyId || null, copied: false, error: "" });
+      Object.assign(issue, { status: "done", ticket: res.ticket, truncated: !!res.truncated, historyId: res.historyId || null, copied: false, error: "", chat: [], refinePending: null });
       if (res.milestone) showPendingMilestone($("milestone-slot"));
     } else if (res?.cancelled) {
       Object.assign(issue, { status: "cancelled", error: "" });
@@ -672,6 +932,8 @@ async function startNewBatch() {
     return;
   }
   if (activeJobs.size) cancelRemaining();
+  cancelAllRefines();
+  stopRefineDictation();
   const r = await chrome.storage.local.get([LAUNCH_KEY, SESSION_KEY]);
   batch = newBatch(r[LAUNCH_KEY], r[SESSION_KEY]?.screenshots || []);
   $("raw-text").value = "";
@@ -679,10 +941,75 @@ async function startNewBatch() {
   renderAll();
 }
 
+// ── Dictation ─────────────────────────────────────────────────────────────────
+// Runs in this page (not in a website), so the mic permission is BugReporter's.
+// Each session starts a new "- " item; saying "next bug" starts another.
+let dictation = null;
+let dictationBase = "";
+let dictationTimer = null;
+
+async function getDictation() {
+  if (dictation) return dictation;
+  const { bugReporterSettings: s } = await chrome.storage.local.get("bugReporterSettings");
+  dictation = createDictation({
+    lang: s?.voiceLanguage || "en-US",
+    onText: (transcript) => {
+      const ta = $("raw-text");
+      ta.value = TicketUtils.mergeDictation(dictationBase, transcript);
+      ta.scrollTop = ta.scrollHeight;
+      batch.rawText = ta.value;
+      if (transcript) batch.rawTextSpoken = true;
+      save();
+    },
+    onState: (on) => setDictatingUI(on),
+    onError: (message) => { setDictatingUI(false); showToast(message, "error", 6000); }
+  });
+  return dictation;
+}
+
+function setDictatingUI(on) {
+  const ta = $("raw-text");
+  const btn = $("btn-dictate");
+  ta.readOnly = on;
+  ta.classList.toggle("dictating", on);
+  btn.setAttribute("aria-pressed", String(on));
+  btn.textContent = on ? "■ Stop" : "🎙 Dictate";
+  btn.title = on ? "Stop dictating" : "Dictate your issues. Say “next bug” between them";
+  $("dictate-status").hidden = !on;
+  clearInterval(dictationTimer);
+  if (on) {
+    const started = Date.now();
+    const tick = () => {
+      const sec = Math.floor((Date.now() - started) / 1000);
+      $("dictate-text").textContent = `Listening… ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+    };
+    tick();
+    dictationTimer = setInterval(tick, 1000);
+  }
+}
+
+async function toggleDictation() {
+  const d = await getDictation();
+  if (d.isListening) { d.stop(); return; }
+  dictationBase = $("raw-text").value;
+  await d.start();
+}
+
+// Splitting or leaving the step ends dictation, so late words can't land in
+// text that has already been split.
+function stopDictation() {
+  if (dictation?.isListening) dictation.stop();
+}
+
 // ── Events ────────────────────────────────────────────────────────────────────
-$("raw-text").addEventListener("input", (e) => { batch.rawText = e.target.value; save(); });
-$("btn-split-ai").addEventListener("click", splitWithAI);
-$("btn-split-lines").addEventListener("click", splitByLine);
+$("raw-text").addEventListener("input", (e) => {
+  batch.rawText = e.target.value;
+  if (!batch.rawText.trim()) batch.rawTextSpoken = false;
+  save();
+});
+$("btn-dictate").addEventListener("click", toggleDictation);
+$("btn-split-ai").addEventListener("click", () => { stopDictation(); splitWithAI(); });
+$("btn-split-lines").addEventListener("click", () => { stopDictation(); splitByLine(); });
 $("btn-back-input").addEventListener("click", () => { batch.phase = "input"; save(); renderAll(); });
 $("btn-add-issue").addEventListener("click", () => {
   if (batch.issues.length >= TicketUtils.MAX_BATCH_ISSUES) {
@@ -701,7 +1028,7 @@ $("btn-generate").addEventListener("click", () => {
   for (const issue of batch.issues) if (!sel.includes(issue)) issue.status = "pending";
   queue(sel.filter((i) => i.status !== "done"));
 });
-$("btn-back-review").addEventListener("click", () => { batch.phase = "review"; save(); renderAll(); });
+$("btn-back-review").addEventListener("click", () => { stopRefineDictation(); batch.phase = "review"; save(); renderAll(); });
 $("btn-cancel").addEventListener("click", cancelRemaining);
 $("btn-copy-all").addEventListener("click", copyAll);
 $("btn-export-csv").addEventListener("click", exportCsv);
@@ -720,7 +1047,7 @@ document.addEventListener("paste", (e) => {
   addPoolImages(files);
 });
 window.addEventListener("beforeunload", (e) => {
-  if (activeJobs.size) { e.preventDefault(); e.returnValue = ""; }
+  if (activeJobs.size || activeRefines.size) { e.preventDefault(); e.returnValue = ""; }
 });
 
 init();

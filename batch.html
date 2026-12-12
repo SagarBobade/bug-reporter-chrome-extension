@@ -30,6 +30,14 @@
   .banner a { color: inherit; }
 
   #raw-text { min-height: 200px; font-size: var(--text-base); line-height: 1.5; }
+  #raw-text.dictating { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.12); }
+  .hint q { color: var(--text); }
+  #btn-dictate[aria-pressed="true"] { border-color: var(--danger); color: #fca5a5; }
+  .dictate-status { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: #fca5a5; }
+  .dictate-status[hidden] { display: none; }
+  .rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); animation: rec-pulse 1s ease-in-out infinite; }
+  @keyframes rec-pulse { 50% { opacity: 0.3; } }
+  @media (prefers-reduced-motion: reduce) { .rec-dot { animation: none; } }
 
   /* Screenshot pool */
   .pool { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -82,6 +90,34 @@
   .result-error { color: #fca5a5; font-size: var(--text-sm); padding: 0 14px 12px; }
   .progress { color: var(--text-muted); font-size: var(--text-sm); }
 
+  /* Refine with AI (per ticket) */
+  .btn.active { color: var(--text); border-color: var(--primary-light); }
+  .refine-bar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%;
+    padding: 10px 14px; border: none; border-top: 1px dashed var(--border-light);
+    background: rgba(79, 70, 229, 0.08); color: var(--text); cursor: pointer; text-align: left;
+    font: inherit;
+  }
+  .refine-bar:hover, .refine-bar:focus-visible { background: rgba(79, 70, 229, 0.18); outline: none; }
+  .refine-bar-label { font-weight: 600; font-size: var(--text-sm); color: #c7d2fe; }
+  .refine-bar-hint { font-size: var(--text-xs); color: var(--text-muted); }
+  .refine-top { display: flex; align-items: center; justify-content: space-between; }
+  .refine-heading { font-weight: 600; font-size: var(--text-sm); color: #c7d2fe; }
+  .refine-close { width: 24px; height: 24px; border: none; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; }
+  .refine-close:hover, .refine-close:focus-visible { background: var(--surface2); color: var(--text); outline: none; }
+  .refine-panel { border-top: 1px solid var(--border); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; background: rgba(15, 23, 42, 0.35); }
+  .refine-chat { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+  .refine-msg { font-size: var(--text-sm); line-height: 1.45; padding: 6px 10px; border-radius: var(--radius-md); max-width: 85%; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .refine-msg.user { align-self: flex-end; background: rgba(79, 70, 229, 0.25); color: var(--text); }
+  .refine-msg.ai { align-self: flex-start; background: var(--surface2); color: var(--text-muted); }
+  .refine-msg.pending { font-style: italic; }
+  .refine-row { display: flex; gap: 8px; align-items: flex-end; }
+  .refine-input { flex: 1; min-height: 44px !important; resize: vertical; }
+  .refine-mic.recording { border-color: var(--danger); color: #fca5a5; }
+  .refine-send.stop { background: transparent; border: 1px solid var(--danger); color: #fca5a5; }
+  .refine-send.stop:hover { background: var(--danger); color: #fff; }
+  @media (max-width: 560px) { .refine-row { flex-wrap: wrap; } .refine-input { flex-basis: 100%; } }
+
   [hidden] { display: none !important; }
 
   @media (max-width: 560px) {
@@ -115,11 +151,15 @@
   <!-- Step 1 -->
   <section class="card" id="section-input">
     <h2>1. Describe the issues</h2>
-    <p class="hint">One issue per line works best, but rough notes are fine. Up to <span id="max-issues"></span> issues per batch. Include where it happens and what you expected.</p>
+    <p class="hint">Type, paste or dictate. One issue per line works best, but rough notes are fine. Up to <span id="max-issues"></span> issues per batch. Include where it happens and what you expected.
+      <br><strong>Dictating?</strong> Say <q>next bug</q> between issues to start a new line. Chrome sends the audio to Google's speech service to transcribe it; BugReporter only receives the text.</p>
     <textarea id="raw-text" aria-label="Issues to report" placeholder="- Save button on Profile page does nothing when the phone field is empty
 - Date picker shows yesterday's date in Safari
 - Typo on checkout page: &quot;Procced to payment&quot;"></textarea>
-    <div class="row end mt-md">
+    <div class="row mt-md">
+      <button class="btn btn-secondary" id="btn-dictate" aria-pressed="false" title="Dictate your issues. Say “next bug” between them">🎙 Dictate</button>
+      <span class="dictate-status" id="dictate-status" role="status" hidden><span class="rec-dot" aria-hidden="true"></span><span id="dictate-text">Listening… 0:00</span></span>
+      <span class="spacer"></span>
       <button class="btn btn-secondary" id="btn-split-lines" title="No AI call: each non-empty line becomes one issue">Split by line</button>
       <button class="btn btn-primary" id="btn-split-ai">✨ Split with AI</button>
     </div>
@@ -178,6 +218,7 @@
 <script src="icons.js"></script>
 <script src="lib/ticket-utils.js"></script>
 <script src="lib/dom-utils.js"></script>
+<script src="lib/speech.js"></script>
 <script src="toast.js"></script>
 <script src="batch.js"></script>
 </body>

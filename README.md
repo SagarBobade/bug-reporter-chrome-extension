@@ -12,7 +12,7 @@ A Chrome extension (Manifest V3) that turns screenshots, notes, voice and screen
 - **Video recording** (optional): record a screen, window or tab with mic audio. Options include a webcam picture-in-picture, an automatic voice transcript added to your description, and trimming before you save.
 - **GIF recording:** record up to 12 seconds of the current tab as an animated GIF.
 - **AI ticket generation:** produces a structured ticket (Summary, Steps to Reproduce, Expected/Actual, Impact and more). It runs in the background, so you can close the popup, and you can cancel it.
-- **Batch reports:** paste a rough list of issues, let the AI split it into separate bugs (it flags likely duplicates), review and attach screenshots, then generate a ticket for each. Copy them one by one, copy all, or export a CSV for Jira's importer.
+- **Batch reports:** paste, type or **dictate** a rough list of issues (say "next bug" between them), let the AI split it into separate bugs (it flags likely duplicates), review and attach screenshots, then generate a ticket for each. Refine any ticket with AI (typed or dictated feedback), copy them one by one, copy all, or export a CSV for Jira's importer.
 - **Insights & history:** the 📊 icon in the popup opens a page with the tickets you've generated (searchable, with thumbnails), how many were copied, tickets per day, top sites, severity and component breakdowns. Stored only in your browser; you can clear it or turn it off in Settings.
 - **Refine with AI:** chat with the AI to tweak the ticket ("make it shorter", "add a step for login").
 - **Rich copy:** copies the ticket as formatted HTML plus the screenshots (several screenshots are combined into one image), ready to paste into Jira, Linear and similar tools.
@@ -51,9 +51,21 @@ There's no build step. The extension is plain JavaScript.
 
 On first install, default settings are loaded from `setting-data.json`. API keys always start empty.
 
-> Keys are stored locally in `chrome.storage.local` and sent only to the provider you selected. They are **not** included when you export settings.
+> 🔒 Your key stays on this device. See [Privacy](#-privacy) below.
 
 ---
+
+## 🔒 Privacy
+
+BugReporter has no server. Nothing you capture or type passes through us.
+
+- **Your API key** is stored only in this browser on this computer (`chrome.storage.local`). It isn't synced to your Google account and isn't included when you export settings. It's sent directly from your browser to the AI provider you chose (for example `api.anthropic.com`), only when you generate a ticket or test the key, and to no one else. It's saved unencrypted in your browser profile, like other extension settings, so avoid using it on a shared computer profile. Removing the extension deletes it, and you can revoke it anytime in your provider's console.
+- **Screenshots and descriptions** go only to that same AI provider, when you generate or refine. Video and GIF recordings are never sent anywhere; they're for you to download.
+- **Ticket history and counters** (Insights) stay in your browser. You can clear the history or turn it off in Settings.
+- **Your voice:** Dictation uses Chrome's built-in speech recognition, which sends your audio to Google's speech service to turn it into text. BugReporter never receives or stores the audio, only the resulting text. For screen recordings, the live transcript works the same way, while the recording itself (including your microphone audio) is saved only on your computer and never uploaded.
+- **Scripts that run on web pages** (voice dictation, recording controls) never read extension storage, so your keys are never loaded into a website's process.
+
+These promises are checked by automated tests (`test/privacy.test.js`), which fail if the code ever starts sending data anywhere new. The code is open: you can read it in this repository.
 
 ## 🎯 How to use
 

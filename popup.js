@@ -1173,8 +1173,10 @@ async function toggleMic(target) {
       if (!(await waitForMicStopped(tab.id))) return;
     }
     const field = target === "chat" ? chatInput : noteInput;
+    const { bugReporterSettings: settings } = await chrome.storage.local.get("bugReporterSettings");
     const res = await sendToTab(tab.id, {
       type: "START_MIC",
+      lang: settings?.voiceLanguage, // the page script never reads settings itself
       target,
       existingText: field.value ? field.value + " " : ""
     });

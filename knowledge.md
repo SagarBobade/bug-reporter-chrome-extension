@@ -1,7 +1,7 @@
 # BugReporter — Knowledge Base
 
 Reference for how this Chrome extension works: features, files, data flow, UI/UX and known quirks.
-Snapshot of **v1.6.0** (`manifest.json`). Plain JavaScript, no build step, no framework. Unit tests run with `npm test` (Node's built-in runner, no dependencies).
+Snapshot of **v1.7.0** (`manifest.json`). Plain JavaScript, no build step, no framework. Unit tests run with `npm test` (Node's built-in runner, no dependencies).
 
 > `README.md` is the user-facing guide. This file covers the internals.
 
@@ -60,7 +60,8 @@ icons.js                   Lucide SVG strings; `icons`, getIcon(), createIcon()
 lib/ticket-utils.js        Pure helpers (models, provider requests/responses, env parsing, Markdown→HTML).
                            Loaded by background.js (importScripts), popup/settings (<script>) and tests (require)
 lib/dom-utils.js           Browser-only shared helpers (images, thumbnails, rich copy, getPageEnvironment, CSV download)
-batch.html / batch.js      Batch page (full tab)
+batch.html / batch.js      Batch page (full tab). Dictation runs in the page itself via lib/speech.js (mic permission is the extension's, not a website's); "next bug" / "new issue" start a new "- " item (`applyVoiceCommands`, `mergeDictation`)
+lib/speech.js              createDictation(): page-level speech recognition with auto-restart across pauses; transcript rebuilt from the full result list so words are never doubled
 history.html / history.js  Insights & history page (full tab)
 lib/gif.js, gif.worker.js  Vendored gif.js (minified)
 test/                      node:test unit tests; helpers/load-background.js runs background.js in a VM with a fake chrome
@@ -124,7 +125,8 @@ Contexts communicate in two ways:
 | `MILESTONE_SEEN` | popup/batch → bg | Clears `bugReporterMilestones.pending` after the celebration card was acted on or dismissed |
 | `SHORTCUT_TOGGLE_MIC` | bg → popup | Mic shortcut while the popup is open: popup dictates into the chat box when a ticket is on screen, else the description |
 | `CANCEL_REQUEST` | popup → bg | `{requestId}` — aborts a refine (`REFINE_NOTE` / `IMPROVE_TICKET` sent with that `requestId`); the request then replies `{ok:false, cancelled:true}`. `{ok:false}` if nothing was running |
-| `SPLIT_ISSUES` | batch → bg | `{text}` → `{issues:[{title, details, duplicateOf}]}`. JSON mode where the provider supports it; parsed by `parseIssueList` (max 15) |
+| `SPLIT_ISSUES` | batch → bg | `{text, spoken}` → `{issues:[{title, details, duplicateOf}]}`. Prompt from `buildSplitPrompt` handles typed lists and dictated monologues (spoken cues, steps kept together, self-corrections, filler); `spoken` adds a "dictated by voice" line. JSON mode where the provider supports it; parsed by `parseIssueList` (max 15) |
+| (batch refine) | batch → bg | Each ready ticket ends with a "✨ Refine with AI" bar that opens (✕ closes) a per-ticket chat that reuses `IMPROVE_TICKET` (with `requestId`, the issue's screenshots and `historyId`) and `CANCEL_REQUEST`. Chat, draft and open state are saved per issue (`chat`, `refineDraft`, `refineOpen`); `refinePending` puts an interrupted message back into the input after a reload. Regenerate starts a fresh conversation |
 | `GENERATE_BATCH_TICKET` | batch → bg | `{jobId, payload, history}` → `{ticket, tokenUsage, truncated, historyId}` directly (no generation-state polling; doesn't touch the popup's state). The page runs 2 at a time |
 | `CANCEL_BATCH` | batch → bg | Aborts one `jobId`, or all in-flight batch tickets |
 | `HISTORY_MARK_COPIED` | popup/batch/history → bg | Sets `copiedAt` (first copy) and bumps `copyCount` |
@@ -291,6 +293,16 @@ Two independent column stacks (`.content` grid of two `.col`s, max-width 1280px,
 Legacy migrations in settings.js: `apiKey` → `geminiApiKey`; `summaryInclude/Exclude` and `descInclude/Exclude` → the consolidated guideline fields.
 
 ---
+
+## 8b. Key privacy
+
+Settings shows "🔒 Your key stays on this device" under the key field, naming the exact host from `TicketUtils.providerHost()` (derived from `buildProviderRequest`, so it can't drift). `test/privacy.test.js` enforces every claim in that note and in the README's Privacy section:
+- each provider's request goes over HTTPS to its disclosed host; the key travels only in headers (never URL or body)
+- the only `fetch()` call sites are an allowlist (provider requests, the key test, the bundled `setting-data.json`, local blob/data URLs); no XHR, beacons or sockets
+- no `chrome.storage.sync`; settings export excludes keys; `CHECK_API_KEY` returns only a boolean
+- page-injected scripts (`content.js`, the recording controls) never touch `chrome.storage`. The voice language is passed in `START_MIC.lang` instead of `content.js` reading settings, which would load the keys into the page's process.
+
+Adding a provider or any network destination means updating the note, the README and the test's allowlists together.
 
 ## 9. Dev workflow
 

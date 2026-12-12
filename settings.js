@@ -165,6 +165,14 @@ function showApiKeySection(provider) {
       section.style.display = p === provider ? "block" : "none";
     }
   });
+  updateKeyPrivacyHost(provider);
+}
+
+// Names the exact server the key goes to, worked out from the code that sends
+// the requests (TicketUtils.providerHost), so this note can't drift from reality.
+function updateKeyPrivacyHost(provider) {
+  const el = $("key-privacy-host");
+  if (el) el.textContent = TicketUtils.providerHost(provider) || "the provider you choose";
 }
 
 // ── Test API Key ──────────────────────────────────────────────────────────────

@@ -13,15 +13,13 @@ let micTarget = "note";
 
 const DEFAULT_VOICE_LANGUAGE = "en-US";
 
-// Recognition locale from Settings → Voice Language (read on every start so a
-// changed setting applies without reloading the page).
-async function getVoiceLanguage() {
-  try {
-    const r = await chrome.storage.local.get("bugReporterSettings");
-    return r.bugReporterSettings?.voiceLanguage || DEFAULT_VOICE_LANGUAGE;
-  } catch (e) {
-    return DEFAULT_VOICE_LANGUAGE;
-  }
+// Recognition locale (Settings → Voice Language), passed in by whoever starts
+// the mic. This script runs inside web pages, so it deliberately never reads
+// extension storage: the settings there include the user's API keys, and those
+// must never be loaded into a website's process.
+const LANG_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+async function getVoiceLanguage(msg) {
+  return typeof msg?.lang === "string" && LANG_RE.test(msg.lang) ? msg.lang : DEFAULT_VOICE_LANGUAGE;
 }
 
 // Errors Chrome throws routinely (silence gaps, brief network blips) — recoverable,
@@ -151,7 +149,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     isStarting = true;
     cancelPendingStart = false;
-    getVoiceLanguage().then((lang) => {
+    getVoiceLanguage(msg).then((lang) => {
       isStarting = false;
       if (cancelPendingStart) {
         cancelPendingStart = false;

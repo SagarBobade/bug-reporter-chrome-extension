@@ -252,6 +252,44 @@
       display: none;
     }
     .api-test-result.visible { display: block; }
+
+    /* Voice privacy note (same treatment as the key note, quieter) */
+    .voice-privacy {
+      display: flex; gap: 8px; margin: 10px 0 0;
+      font-size: 11.5px; line-height: 1.55; color: var(--muted);
+    }
+
+    /* Key privacy note */
+    .key-privacy {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      background: rgba(16, 185, 129, 0.07);
+      border-radius: var(--radius);
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--text);
+    }
+    .key-privacy-lead { display: flex; gap: 8px; margin: 0; }
+    .key-privacy-lead code {
+      font-family: 'SF Mono', Monaco, monospace;
+      font-size: 11px;
+      background: var(--surface2);
+      padding: 1px 5px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+    }
+    .key-privacy-details { margin-top: 8px; }
+    .key-privacy-details summary {
+      cursor: pointer;
+      color: var(--muted);
+      font-size: 11px;
+      width: fit-content;
+    }
+    .key-privacy-details summary:hover,
+    .key-privacy-details summary:focus-visible { color: var(--text); }
+    .key-privacy-details ul { margin: 8px 0 0 18px; padding: 0; color: var(--muted); font-size: 11.5px; }
+    .key-privacy-details li + li { margin-top: 4px; }
     .api-test-result.success { color: var(--success); }
     .api-test-result.error { color: var(--danger); }
 
@@ -421,6 +459,26 @@
           <input type="text" id="xaiModel" class="model-override" data-provider="xai" spellcheck="false" autocomplete="off" />
         </div>
       </div>
+
+      <!-- Key privacy: every statement here must stay literally true.
+           test/privacy.test.js fails if the code starts sending data anywhere new. -->
+      <div class="key-privacy" id="key-privacy">
+        <p class="key-privacy-lead">
+          <span aria-hidden="true">🔒</span>
+          <span><strong>Your key stays on this device.</strong>
+          It's sent only to <code id="key-privacy-host">the provider</code> when you generate or test.
+          BugReporter has no server, so we never see it.</span>
+        </p>
+        <details class="key-privacy-details">
+          <summary>How your key is handled</summary>
+          <ul>
+            <li>Stored only in this browser on this computer. It isn't synced, and it isn't included when you export settings.</li>
+            <li>Sent directly from your browser to the provider you choose, and to no one else.</li>
+            <li>Removing the extension deletes it. You can revoke it anytime in your provider's console.</li>
+            <li>It's saved unencrypted in your browser profile, like other extension settings, so avoid using it on a shared computer profile.</li>
+          </ul>
+        </details>
+      </div>
     </div>
 
     <div class="section">
@@ -507,6 +565,7 @@
     <div class="section">
       <div class="section-title">Voice Input</div>
       <div class="section-desc">Match your accent for more accurate voice typing — e.g. "English (India)" for an Indian accent.</div>
+      <p class="voice-privacy"><span aria-hidden="true">🔒</span> <span>Dictation uses Chrome's built-in speech recognition, which sends your audio to Google's speech service to turn it into text. BugReporter never receives or stores the audio, only the resulting text.</span></p>
       <div class="field">
         <label>Voice Language <span>language &amp; accent you dictate in</span></label>
         <select id="voiceLanguage" style="padding: 10px 12px; font-size: 12px;">
