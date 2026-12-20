@@ -21,6 +21,7 @@ const DEFAULT_VOICE_LANGUAGE = "en-US";
 const $ = id => document.getElementById(id);
 let customSections = [];
 let isDirty = false;
+let testRun = 0; // goes up whenever a key test result would be out of date
 
 // ── Load saved settings ───────────────────────────────────────────────────────
 async function loadSettings() {
@@ -125,7 +126,10 @@ async function init() {
   const captureDelay = s.captureDelay || 0;
   $("captureDelay").value = captureDelay.toString();
 
+  renderThemes(BugReporterTheme.valid(s.theme));
+
   // Mark clean
+  takeSnapshot();
   setDirty(false);
 
   // Listen for changes
@@ -142,13 +146,21 @@ async function init() {
 
   // Setup reveal buttons for all API keys
   document.querySelectorAll(".btn-reveal").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const targetId = btn.dataset.target;
-      const input = $(targetId);
-      if (input) {
-        input.type = input.type === "password" ? "text" : "password";
-      }
-    });
+    const input = $(btn.dataset.target);
+    const show = (visible) => {
+      input.type = visible ? "text" : "password";
+      btn.innerHTML = visible ? icons.eyeOff : icons.eye;
+      btn.title = visible ? "Hide key" : "Show key";
+      btn.setAttribute("aria-label", "Show API key"); // aria-pressed says whether it's on
+      btn.setAttribute("aria-pressed", String(visible));
+    };
+    show(false);
+    btn.addEventListener("click", () => show(input.type === "password"));
+  });
+
+  // A test result is about the key and model that were tested, not new ones.
+  AI_PROVIDERS.forEach(p => {
+    [$(`${p}ApiKey`), $(`${p}Model`)].forEach(el => el.addEventListener("input", () => clearKeyMessage(p)));
   });
 
   // Setup test buttons for all API keys
@@ -175,24 +187,66 @@ function updateKeyPrivacyHost(provider) {
   if (el) el.textContent = TicketUtils.providerHost(provider) || "the provider you choose";
 }
 
+// A key that just worked is what people came to set up, so it's saved right away
+// (with its provider and model). Other edits on the page still wait for Save.
+async function saveTestedKey(provider) {
+  const { bugReporterSettings: stored = {} } = await chrome.storage.local.get("bugReporterSettings");
+  const form = collectSettings();
+  const keyField = `${provider}ApiKey`;
+  const modelOverrides = { ...stored.modelOverrides };
+  if (form.modelOverrides[provider]) modelOverrides[provider] = form.modelOverrides[provider];
+  else delete modelOverrides[provider];
+  const saved = { aiProvider: provider, [keyField]: form[keyField], modelOverrides };
+  await chrome.storage.local.set({ bugReporterSettings: { ...stored, ...saved } });
+
+  const snapshot = { ...JSON.parse(savedSnapshot), ...saved };
+  savedSnapshot = JSON.stringify(Object.fromEntries(Object.keys(form).map((k) => [k, snapshot[k]])));
+  setDirty(true); // recompares: clean unless something else changed
+}
+
+// ── Message under the key field ───────────────────────────────────────────────
+function showKeyMessage(provider, text, type) {
+  const result = document.querySelector(`.api-test-result[data-provider="${provider}"]`);
+  result.textContent = text;
+  result.className = `api-test-result visible ${type}`;
+}
+
+function clearKeyMessage(provider) {
+  testRun++; // a test still running is about the old key
+  const result = document.querySelector(`.api-test-result[data-provider="${provider}"]`);
+  result.textContent = "";
+  result.className = "api-test-result";
+  $(`${provider}ApiKey`).removeAttribute("aria-invalid");
+}
+
+// Saving without a key is allowed, but then no ticket can be made: say so.
+function warnMissingKey(provider) {
+  const name = TicketUtils.providerLabel(provider);
+  const input = $(`${provider}ApiKey`);
+  input.setAttribute("aria-invalid", "true");
+  showKeyMessage(provider, `Add a key here. BugReporter can't make tickets with ${name} without one.`, "error");
+  showToast(`Saved, but there's no API key for ${name} yet`, "warning", 6000);
+  input.scrollIntoView({ block: "center" });
+  input.focus({ preventScroll: true });
+}
+
 // ── Test API Key ──────────────────────────────────────────────────────────────
 async function testApiKey(provider) {
   const keyInput = $(`${provider}ApiKey`);
   const apiKey = keyInput?.value.trim();
   const btn = document.querySelector(`.btn-test[data-provider="${provider}"]`);
-  const result = document.querySelector(`.api-test-result[data-provider="${provider}"]`);
 
   if (!apiKey) {
-    result.textContent = "Please enter an API key first";
-    result.className = "api-test-result visible error";
+    showKeyMessage(provider, "Enter an API key first", "error");
     return;
   }
+  clearKeyMessage(provider);
+  const run = testRun;
 
   // Show testing state
   btn.disabled = true;
   btn.textContent = "Testing...";
   btn.classList.add("testing");
-  result.className = "api-test-result";
 
   try {
     const res = await chrome.runtime.sendMessage({
@@ -201,21 +255,43 @@ async function testApiKey(provider) {
       key: apiKey,
       model: $(`${provider}Model`)?.value.trim() || ""
     });
+    if (run !== testRun) return; // the key was changed meanwhile
     if (res?.ok) {
-      result.textContent = `✓ Connection successful (${res.model})`;
-      result.className = "api-test-result visible success";
+      await saveTestedKey(provider);
+      showKeyMessage(provider, `✓ Works, and saved. Tickets now use ${TicketUtils.providerLabel(provider)} (${res.model}).`, "success");
     } else {
-      result.textContent = "✗ " + (res?.error || "Connection failed");
-      result.className = "api-test-result visible error";
+      showKeyMessage(provider, "✗ " + (res?.error || "Connection failed"), "error");
     }
   } catch (err) {
-    result.textContent = "✗ " + err.message;
-    result.className = "api-test-result visible error";
+    if (run === testRun) showKeyMessage(provider, "✗ " + err.message, "error");
   } finally {
     btn.disabled = false;
     btn.textContent = "Test";
     btn.classList.remove("testing");
   }
+}
+
+// ── Theme ─────────────────────────────────────────────────────────────────────
+function renderThemes(current) {
+  $("theme-grid").replaceChildren(...BugReporterTheme.THEMES.map((t) => {
+    const card = document.createElement("label");
+    card.className = "theme-card";
+    card.dataset.theme = t.id; // themes.css colours the card from this
+    card.innerHTML = `<span class="theme-sample" aria-hidden="true"><b>Aa</b><i></i><u></u></span>
+      <span class="theme-name">${t.name}</span><span class="theme-hint">${t.hint}</span>`;
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "theme";
+    radio.value = t.id;
+    radio.checked = t.id === current;
+    radio.addEventListener("change", () => { BugReporterTheme.show(t.id); setDirty(true); });
+    card.prepend(radio);
+    return card;
+  }));
+}
+
+function getTheme() {
+  return BugReporterTheme.valid(document.querySelector('input[name="theme"]:checked')?.value);
 }
 
 // ── Sections grid ─────────────────────────────────────────────────────────────
@@ -260,7 +336,6 @@ $("markdown-formatting-toggle").addEventListener("click", () => {
 function setHistoryToggle(on) {
   const el = $("history-toggle");
   el.classList.toggle("checked", on);
-  el.setAttribute("aria-checked", String(on));
   el.querySelector(".check-box").textContent = on ? "✓" : "";
   $("historyRetentionDays").disabled = !on;
 }
@@ -272,8 +347,25 @@ function getHistoryRetentionDays() {
   return Number.isFinite(v) && v >= 0 ? v : 90;
 }
 $("history-toggle").addEventListener("click", () => { setHistoryToggle(!isHistoryEnabled()); setDirty(true); });
-$("history-toggle").addEventListener("keydown", (e) => {
-  if (e.key === " " || e.key === "Enter") { e.preventDefault(); setHistoryToggle(!isHistoryEnabled()); setDirty(true); }
+
+// Every tick box on this page is a styled div: make them all work as checkboxes
+// for the keyboard and screen readers, including ones rendered later.
+const TOGGLES = ".section-check, .format-toggle";
+function syncToggle(el) {
+  el.setAttribute("role", "checkbox");
+  el.tabIndex = 0;
+  el.setAttribute("aria-checked", String(el.classList.contains("checked")));
+  el.querySelector(".check-box")?.setAttribute("aria-hidden", "true");
+}
+document.querySelectorAll(TOGGLES).forEach(syncToggle);
+new MutationObserver((changes) => {
+  for (const c of changes) {
+    if (c.type === "attributes") { if (c.target.matches(TOGGLES)) syncToggle(c.target); }
+    else c.addedNodes.forEach((n) => { if (n.nodeType === 1 && n.matches(TOGGLES)) syncToggle(n); });
+  }
+}).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+document.addEventListener("keydown", (e) => {
+  if ((e.key === " " || e.key === "Enter") && e.target.matches?.(TOGGLES)) { e.preventDefault(); e.target.click(); }
 });
 
 function getUseMarkdownFormatting() {
@@ -282,7 +374,8 @@ function getUseMarkdownFormatting() {
 
 // ── Field configuration ───────────────────────────────────────────────────────
 function renderFieldGrid(enabledFields) {
-  const fieldChecks = document.querySelectorAll('.section-check[data-field]');
+  // Video Recording has its own handler: it also shows or hides the video options
+  const fieldChecks = document.querySelectorAll('.section-check[data-field]:not([data-field="videoRecording"])');
 
   fieldChecks.forEach(div => {
     const fieldId = div.dataset.field;
@@ -357,12 +450,17 @@ function renderVideoSettings(enabled) {
   videoCheck.className = "section-check" + (enabled ? " checked" : "");
   const box = videoCheck.querySelector(".check-box");
   box.textContent = enabled ? "✓" : "";
+  const showConfig = () => {
+    $("video-config-section").hidden = $("nav-video").hidden = !isVideoRecordingEnabled();
+  };
+  showConfig();
 
   if (!videoCheck._hasHandler) {
     videoCheck.addEventListener("click", () => {
       videoCheck.classList.toggle("checked");
       const box = videoCheck.querySelector(".check-box");
       box.textContent = videoCheck.classList.contains("checked") ? "✓" : "";
+      showConfig();
       setDirty(true);
     });
     videoCheck._hasHandler = true;
@@ -381,8 +479,12 @@ function renderCustomSections() {
   customSections.forEach((name, i) => {
     const tag = document.createElement("div");
     tag.className = "tag";
-    tag.innerHTML = `${name} <button data-i="${i}">×</button>`;
-    tag.querySelector("button").addEventListener("click", () => {
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", `Remove ${name}`);
+    tag.append(`${name} `, remove);
+    remove.addEventListener("click", () => {
       customSections.splice(i, 1);
       renderCustomSections();
       setDirty(true);
@@ -391,16 +493,22 @@ function renderCustomSections() {
   });
 }
 
+// Turns whatever is typed in the box into a section.
+function addCustomSection() {
+  const input = $("custom-section-input");
+  const val = input.value.replace(/,/g, " ").trim();
+  input.value = "";
+  if (!val || customSections.includes(val)) return;
+  customSections.push(val);
+  renderCustomSections();
+  setDirty(true);
+}
+$("custom-section-input").addEventListener("blur", addCustomSection);
+
 $("custom-section-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" || e.key === ",") {
     e.preventDefault();
-    const val = e.target.value.trim().replace(/,$/, "");
-    if (val && !customSections.includes(val)) {
-      customSections.push(val);
-      renderCustomSections();
-      e.target.value = "";
-      setDirty(true);
-    }
+    addCustomSection();
   }
   if (e.key === "Backspace" && !e.target.value && customSections.length) {
     customSections.pop();
@@ -420,11 +528,11 @@ function getModelOverrides() {
 }
 
 // ── Save ──────────────────────────────────────────────────────────────────────
-$("btn-save").addEventListener("click", async () => {
-  const aiProvider = $("aiProvider").value;
-
-  const settings = {
-    aiProvider:           aiProvider,
+// Everything on the form, as it is stored.
+function collectSettings() {
+  return {
+    aiProvider:           $("aiProvider").value,
+    theme:                getTheme(),
     voiceLanguage:        $("voiceLanguage").value,
     geminiApiKey:         $("geminiApiKey").value.trim(),
     openaiApiKey:         $("openaiApiKey").value.trim(),
@@ -450,25 +558,54 @@ $("btn-save").addEventListener("click", async () => {
     historyEnabled:       isHistoryEnabled(),
     historyRetentionDays: getHistoryRetentionDays(),
   };
+}
+
+// The form as last saved; "unsaved" means it differs from this.
+let savedSnapshot = "";
+const takeSnapshot = () => { savedSnapshot = JSON.stringify(collectSettings()); };
+
+window.addEventListener("beforeunload", (e) => {
+  if (isDirty) e.preventDefault(); // Chrome asks "Leave site?"
+});
+
+$("btn-save").addEventListener("click", async () => {
+  addCustomSection(); // a name typed but not confirmed with Enter
+
+  const settings = collectSettings();
+  if (!settings.enabledSections.length && !settings.customSections.length) {
+    showToast("Choose at least one ticket section before saving", "error");
+    $("sections-grid").scrollIntoView({ block: "center" });
+    $("sections-grid").querySelector(".section-check")?.focus({ preventScroll: true });
+    return;
+  }
 
   // Save settings
   await new Promise(resolve => {
     chrome.storage.local.set({ bugReporterSettings: settings }, resolve);
   });
+  takeSnapshot();
 
   setDirty(false);
   const status = $("save-status");
+  if (!settings[`${settings.aiProvider}ApiKey`]) {
+    status.textContent = "Saved, but the API key is missing";
+    status.classList.replace("saved", "warn");
+    warnMissingKey(settings.aiProvider);
+    return;
+  }
   status.textContent = "✓ Saved!";
   status.classList.add("saved");
   setTimeout(() => {
-    status.textContent = "All changes saved";
+    if (!isDirty) status.textContent = "All changes saved";
   }, 2000);
 });
 
 // ── Dirty state ───────────────────────────────────────────────────────────────
 function setDirty(dirty) {
-  isDirty = dirty;
+  isDirty = dirty && JSON.stringify(collectSettings()) !== savedSnapshot;
+  dirty = isDirty;
   const status = $("save-status");
+  status.classList.remove("warn");
   if (dirty) {
     status.textContent = "Unsaved changes";
     status.classList.remove("saved");
@@ -482,6 +619,7 @@ function setDirty(dirty) {
 $("btn-export").addEventListener("click", () => {
   const settings = {
     aiProvider:           $("aiProvider").value,
+    theme:                getTheme(),
     voiceLanguage:        $("voiceLanguage").value,
     modelOverrides:       getModelOverrides(),
     domainContext:        $("domainContext").value.trim(),
@@ -546,6 +684,11 @@ $("import-file").addEventListener("change", async (e) => {
     if (settings.aiProvider) {
       $("aiProvider").value = settings.aiProvider;
       showApiKeySection(settings.aiProvider);
+    }
+    if (typeof settings.theme === "string") {
+      const theme = BugReporterTheme.valid(settings.theme);
+      renderThemes(theme);
+      BugReporterTheme.show(theme);
     }
     if (settings.domainContext) $("domainContext").value = settings.domainContext;
     if (settings.techStack) $("techStack").value = settings.techStack;
@@ -633,5 +776,12 @@ function showStatus(message, type = "info") {
     }
   }, 3000);
 }
+
+// The header and section links stay on screen; sections stop below them.
+new ResizeObserver(() => {
+  const root = document.documentElement.style;
+  root.setProperty("--header-h", `${document.querySelector(".header").offsetHeight}px`);
+  root.setProperty("--nav-h", `${document.querySelector(".section-nav").offsetHeight}px`);
+}).observe(document.body);
 
 init();

@@ -7,8 +7,8 @@ const state = {
   originalImage: null,
   currentTool: "draw",
   color: "#EF4444", // Red — see PALETTE
-  fontSize: 48, // Maximum font size by default
-  lineWidth: 12, // Derived from fontSize
+  fontSize: 48,  // Set together with lineWidth — see SIZES
+  lineWidth: 12,
   isDrawing: false,
   startX: 0,
   startY: 0,
@@ -25,6 +25,8 @@ const state = {
   isDragging: false,
   dragOffset: { x: 0, y: 0 },
   currentStroke: [], // For freehand drawing
+  initialEntry: "", // History entry of the untouched screenshot — see hasChanges()
+  leaving: false, // Set once the user saved or confirmed, so closing doesn't ask again
 };
 
 // ── Geometry helpers ─────────────────────────────────────────────────────────
@@ -558,6 +560,33 @@ function isDarkColor(hex) {
   return L < 0.2;
 }
 
+// ── Sizes ────────────────────────────────────────────────────────────────────
+// One choice sets both line thickness and text size, in screenshot pixels.
+const SIZES = [
+  { id: "s", name: "Small", lineWidth: 4, fontSize: 24 },
+  { id: "m", name: "Medium", lineWidth: 8, fontSize: 36 },
+  { id: "l", name: "Large", lineWidth: 12, fontSize: 48 },
+  { id: "xl", name: "Extra large", lineWidth: 20, fontSize: 72 },
+];
+const SIZE_STORAGE_KEY = "bugReporterAnnotateSize";
+
+const TOOL_ICONS = {
+  draw: icons.pencil,
+  arrow: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5"></path><path d="M9 5h10v10"></path></svg>`,
+  rect: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14"></rect></svg>`,
+  roundrect: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="5"></rect></svg>`,
+  ellipse: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8.5"></circle></svg>`,
+  blur: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M3 12h18M9 5v14M15 5v14" stroke-width="1.5"></path></svg>`,
+  highlight: icons.highlighter,
+  text: icons.type,
+  crop: icons.crop,
+};
+
+const IS_MAC = /Mac/i.test(navigator.platform);
+const KEYS = IS_MAC
+  ? { undo: "⌘Z", redo: "⇧⌘Z", save: "⌘Return", enter: "Return" }
+  : { undo: "Ctrl+Z", redo: "Ctrl+Y", save: "Ctrl+Enter", enter: "Enter" };
+
 // ── DOM refs ─────────────────────────────────────────────────────────────────
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
@@ -583,19 +612,21 @@ async function init() {
   // Get screenshot data from storage
   const data = await getAnnotationData();
   if (!data || !data.screenshot) {
-    showToast("No screenshot data found", "error");
+    showEmptyState();
     return;
   }
 
   // Load the image
   const img = new Image();
+  img.onerror = () => showEmptyState("This screenshot couldn't be opened", "Go back to BugReporter and take it again.");
   img.onload = () => {
     state.originalImage = img;
 
     // Set canvas size to full image resolution for HD quality
     // Display scaled down with CSS to fit viewport
-    const maxWidth = window.innerWidth - 80;
-    const maxHeight = window.innerHeight - 200;
+    const area = document.querySelector(".canvas-container");
+    const maxWidth = area.clientWidth - 40;
+    const maxHeight = area.clientHeight - 40;
     let displayScale = 1;
 
     if (img.width > maxWidth) displayScale = Math.min(displayScale, maxWidth / img.width);
@@ -626,14 +657,51 @@ async function init() {
     // Initialize empty annotations array and save initial state
     state.annotations = [];
     saveHistory();
+    state.initialEntry = state.history[0];
   };
-  img.src = data.screenshot;
 
   // Set up event listeners
   setupToolbar();
   setupCanvas();
   setupKeyboard();
+  updateInstructions(); // before the image loads: its height decides the canvas size
+  img.src = data.screenshot;
 }
+
+function showEmptyState(title, text) {
+  document.body.classList.add("empty");
+  if (title) document.getElementById("empty-title").textContent = title;
+  if (text) document.getElementById("empty-text").textContent = text;
+  document.getElementById("empty-state").hidden = false;
+  document.getElementById("btn-close-empty").addEventListener("click", () => window.close());
+}
+
+// ── Unsaved changes ──────────────────────────────────────────────────────────
+// True when the picture differs from the screenshot that was opened. Undoing or
+// clearing everything makes it false again.
+function hasChanges() {
+  if (!state.initialEntry) return false;
+  const typing = document.querySelector(".annotation-text-input");
+  return !!typing?.value.trim() || state.history[state.historyIndex] !== state.initialEntry;
+}
+
+async function discardAndClose() {
+  if (hasChanges()) {
+    const dialog = document.getElementById("discard-dialog");
+    if (dialog.open) return;
+    dialog.returnValue = "";
+    dialog.showModal();
+    await new Promise((resolve) => dialog.addEventListener("close", resolve, { once: true }));
+    if (dialog.returnValue !== "discard") return; // Keep editing, or Esc
+  }
+  state.leaving = true;
+  await clearAnnotationData();
+  window.close();
+}
+
+window.addEventListener("beforeunload", (e) => {
+  if (!state.leaving && hasChanges()) e.preventDefault(); // Chrome asks "Leave site?"
+});
 
 // ── Storage ──────────────────────────────────────────────────────────────────
 async function getAnnotationData() {
@@ -684,6 +752,12 @@ function saveHistory() {
     state.history.shift();
     state.historyIndex--;
   }
+  updateHistoryButtons();
+}
+
+function updateHistoryButtons() {
+  document.getElementById("btn-undo").disabled = state.historyIndex <= 0;
+  document.getElementById("btn-redo").disabled = state.historyIndex >= state.history.length - 1;
 }
 
 function undo() {
@@ -728,6 +802,7 @@ function restoreAnnotationsFromHistory(historyData) {
 }
 
 function loadHistoryState() {
+  updateHistoryButtons();
   const historyData = JSON.parse(state.history[state.historyIndex]);
 
   const img = new Image();
@@ -794,10 +869,15 @@ function commitAnnotationToCanvas(annotation) {
 // ── Toolbar Setup ────────────────────────────────────────────────────────────
 function setupToolbar() {
   // Tool buttons
-  document.querySelectorAll(".tool-btn[data-tool]").forEach((btn) => {
+  const toolButtons = document.querySelectorAll(".tool-btn[data-tool]");
+  toolButtons.forEach((btn) => {
+    btn.innerHTML = TOOL_ICONS[btn.dataset.tool];
+    btn.setAttribute("aria-pressed", String(btn.classList.contains("active")));
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".tool-btn[data-tool]").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
+      toolButtons.forEach((b) => {
+        b.classList.toggle("active", b === btn);
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
       state.currentTool = btn.dataset.tool;
       updateInstructions();
 
@@ -817,9 +897,26 @@ function setupToolbar() {
     if (saved) setColor(saved.hex, { remember: false, recolorSelection: false });
   }).catch(() => {});
 
+  // Line and text size
+  renderSizes();
+  chrome.storage.local.get(SIZE_STORAGE_KEY).then((r) => {
+    const saved = SIZES.find((s) => s.id === r?.[SIZE_STORAGE_KEY]);
+    if (saved) setSize(saved, { remember: false, resizeSelection: false });
+  }).catch(() => {});
+
   // Undo/Redo buttons
-  document.getElementById("btn-undo").addEventListener("click", undo);
-  document.getElementById("btn-redo").addEventListener("click", redo);
+  for (const [id, label, icon, key, run] of [
+    ["btn-undo", "Undo", icons.undo, KEYS.undo, undo],
+    ["btn-redo", "Redo", icons.redo, KEYS.redo, redo],
+  ]) {
+    const btn = document.getElementById(id);
+    btn.innerHTML = icon;
+    btn.title = `${label} (${key})`;
+    btn.setAttribute("aria-label", label);
+    btn.addEventListener("click", run);
+  }
+  document.getElementById("btn-clear").innerHTML = icons.trash;
+  document.getElementById("btn-save").title = `Save (${KEYS.save})`;
 
   // Clear button
   document.getElementById("btn-clear").addEventListener("click", () => {
@@ -852,10 +949,7 @@ function setupToolbar() {
   document.getElementById("btn-save").addEventListener("click", saveAndClose);
 
   // Discard button
-  document.getElementById("btn-discard").addEventListener("click", async () => {
-    await clearAnnotationData();
-    window.close();
-  });
+  document.getElementById("btn-discard").addEventListener("click", discardAndClose);
 }
 
 // ── Annotation Management ───────────────────────────────────────────────────
@@ -913,30 +1007,28 @@ function updateCursor() {
 
 function updateInstructions() {
   const toolInstructions = {
-    draw: "Click and drag to draw freehand lines",
-    arrow: "Click and drag to draw an arrow (hold Shift to snap to 45°). Click an arrow to select it, then drag either end to reposition it.",
-    rect: "Click and drag to draw a rectangle. Click rectangles to select, move, or resize them.",
-    roundrect: "Click and drag to draw a rounded rectangle",
-    ellipse: "Click and drag to draw a circle — drag its edge handles to stretch it into an oval",
-    highlight: "Click and drag to highlight an area (semi-transparent)",
-    blur: "Click and drag over private data (emails, tokens, names) to pixelate it. Drag corners/edges to adjust.",
-    text: "Click to place text, then type your text. Double-click existing text to edit it. Drag the bottom-right handle to resize.",
-    crop: "Click and drag to select area to crop"
+    draw: "Drag to draw freehand.",
+    arrow: "Drag to draw an arrow. Hold Shift for straight angles.",
+    rect: "Drag to draw a rectangle.",
+    roundrect: "Drag to draw a rounded rectangle.",
+    ellipse: "Drag to draw a circle, then drag its edges to stretch it into an oval.",
+    highlight: "Drag to highlight an area.",
+    blur: "Drag over private data (emails, tokens, names) to blur it.",
+    text: "Click where the text should go, then type. Double-click text to change it.",
+    crop: "Drag over the part you want to keep. Esc cancels."
   };
-  
+
+  // With a shape selected, say what can be done with it instead.
+  const selected = state.selectedAnnotation;
   let instruction = toolInstructions[state.currentTool] || "";
-  if (state.selectedAnnotation) {
-    if (state.selectedAnnotation.type === 'text') {
-      instruction += " • Press Enter to commit • Delete to remove • Drag to move • Drag corner to resize • Double-click to edit text";
-    } else if (state.selectedAnnotation.type === 'arrow') {
-      instruction += " • Press Enter to commit • Delete to remove • Drag to move • Drag either end to reposition it";
-    } else if (state.selectedAnnotation instanceof BoxShapeAnnotation) {
-      instruction += " • Enter to commit • Delete to remove • Drag to move • Drag corners/edges to resize";
-    } else {
-      instruction += " • Press Enter to commit • Delete to remove • Drag to move • Drag corners to resize";
-    }
+  if (selected) {
+    const adjust = selected.type === "text" ? "Drag to move, drag the corner to resize, double-click to change the text."
+      : selected.type === "arrow" ? "Drag to move, or drag either end to point it elsewhere."
+      : "Drag to move, or drag a handle to resize.";
+    instruction = `${adjust} ${KEYS.enter} finishes it, Delete removes it, Esc deselects it.`;
   }
-  
+  if (instructions.textContent === instruction) return; // don't re-announce it
+
   instructions.textContent = instruction;
 }
 
@@ -978,6 +1070,53 @@ function setColor(hex, { remember = true, recolorSelection = true } = {}) {
     redrawCanvas();
     saveHistory();
   }
+}
+
+function renderSizes() {
+  const group = document.getElementById("sizes");
+  for (const size of SIZES) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "size-btn";
+    b.dataset.size = size.id;
+    b.style.setProperty("--line", `${Math.max(2, size.lineWidth / 2)}px`);
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-label", `${size.name} lines and text`);
+    b.title = `${size.name} lines and text ([ smaller, ] larger)`;
+    b.addEventListener("click", () => setSize(size));
+    group.appendChild(b);
+  }
+  markActiveSize();
+}
+
+const currentSizeIndex = () => SIZES.findIndex((s) => s.lineWidth === state.lineWidth);
+
+function markActiveSize() {
+  document.querySelectorAll(".size-btn").forEach((b, i) => {
+    const on = i === currentSizeIndex();
+    b.setAttribute("aria-checked", String(on));
+    b.tabIndex = on ? 0 : -1;
+  });
+}
+
+// Sets the size for new marks. With a shape or text selected, resizes it too.
+function setSize(size, { remember = true, resizeSelection = true } = {}) {
+  state.lineWidth = size.lineWidth;
+  state.fontSize = size.fontSize;
+  markActiveSize();
+  if (remember) chrome.storage.local.set({ [SIZE_STORAGE_KEY]: size.id }).catch(() => {});
+  const sel = state.selectedAnnotation;
+  if (!resizeSelection || !sel || sel.type === "blur") return;
+  const prop = sel.type === "text" ? "fontSize" : "lineWidth";
+  if (sel[prop] === size[prop]) return;
+  sel[prop] = size[prop];
+  redrawCanvas();
+  saveHistory();
+}
+
+function stepSize(by) {
+  const next = SIZES[Math.max(0, Math.min(SIZES.length - 1, currentSizeIndex() + by))];
+  setSize(next);
 }
 
 function isTextInputActive() {
@@ -1407,6 +1546,11 @@ function handleCropEnd(e) {
   const height = Math.abs(endY - state.cropStart.y);
 
   if (width > 10 && height > 10) {
+    // The outline and handles of a selected shape are drawn on this canvas:
+    // remove them first, or they become part of the picture.
+    clearSelection();
+    redrawCanvas();
+
     // Scale display coords to canvas (full resolution) coords
     const scaleX = canvas.width / rect.width;
     const scaleY = canvas.height / rect.height;
@@ -1446,13 +1590,17 @@ function handleCropEnd(e) {
 
     saveHistory();
     redrawCanvas();
-    showToast("Area cropped!");
+    showToast(`Cropped. ${KEYS.undo} brings the rest back.`, "success");
   }
 
-  // Reset crop state
+  leaveCrop();
+}
+
+function leaveCrop() {
   cropSelection.style.display = "none";
   cropOverlay.classList.remove("active");
   state.cropStart = null;
+  state.isDrawing = false;
 
   // Switch back to draw tool
   document.querySelector('[data-tool="draw"]').click();
@@ -1462,11 +1610,24 @@ function handleCropEnd(e) {
 function setupKeyboard() {
   document.addEventListener("keydown", (e) => {
     if (isTextInputActive()) return;
+    if (document.getElementById("discard-dialog").open) return; // it handles its own keys
 
     // 1–9, 0 pick a palette color (no modifiers, so Ctrl/Cmd shortcuts are untouched)
     if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       const c = PALETTE.find((p) => p.key === e.key);
       if (c) { e.preventDefault(); setColor(c.hex); return; }
+    }
+    // [ and ] step through the sizes
+    if ((e.key === "[" || e.key === "]") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      stepSize(e.key === "]" ? 1 : -1);
+      return;
+    }
+    if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && document.activeElement?.classList.contains("size-btn")) {
+      e.preventDefault();
+      stepSize(e.key === "ArrowRight" ? 1 : -1);
+      document.querySelector('.size-btn[aria-checked="true"]')?.focus();
+      return;
     }
     // ←/→ move between swatches when one has focus (radio-group behaviour)
     if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && document.activeElement?.classList.contains("swatch")) {
@@ -1504,13 +1665,13 @@ function setupKeyboard() {
       e.preventDefault();
       commitAnnotationToCanvas(state.selectedAnnotation);
     }
-    // Escape to clear selection or discard
+    // Escape only steps back (selection, then crop). It never closes the tab.
     if (e.key === "Escape") {
-      if (state.selectedAnnotation) {
+      if (state.currentTool === "crop") {
+        leaveCrop();
+      } else if (state.selectedAnnotation) {
         clearSelection();
         redrawCanvas();
-      } else {
-        clearAnnotationData().then(() => window.close());
       }
     }
     // Ctrl/Cmd+Enter to save
@@ -1522,6 +1683,11 @@ function setupKeyboard() {
 
 // ── Save and Close ───────────────────────────────────────────────────────────
 async function saveAndClose() {
+  if (!state.originalImage || state.leaving) return;
+  state.leaving = true;
+  document.getElementById("btn-save").disabled = true;
+  document.getElementById("btn-discard").disabled = true;
+
   // Clear selection before saving
   clearSelection();
   redrawCanvas();
@@ -1533,7 +1699,8 @@ async function saveAndClose() {
   const returnTabId = data?.returnTabId;
 
   await saveAnnotationResult(dataUrl, data?.editIndex, data?.fromResultPanel);
-  showToast("Saved! Returning to popup...");
+  // Extensions can't reliably reopen their own popup, so say what to do next.
+  showToast("Saved. Click the BugReporter icon to continue.", "success", 0);
 
   setTimeout(async () => {
     // Focus on the original tab if available
@@ -1546,20 +1713,7 @@ async function saveAndClose() {
     }
     // Close this annotation tab
     window.close();
-  }, 500);
-}
-
-// ── Toast ────────────────────────────────────────────────────────────────────
-function showToast(message, type = "success") {
-  const toast = document.createElement("div");
-  toast.className = `toast ${type}`;
-  toast.textContent = message;
-  document.body.appendChild(toast);
-
-  setTimeout(() => {
-    toast.classList.add("hiding");
-    setTimeout(() => toast.remove(), 200);
-  }, 2000);
+  }, 1800); // long enough to read the message
 }
 
 // ── Start ────────────────────────────────────────────────────────────────────

@@ -7,17 +7,19 @@ A Chrome extension (Manifest V3) that turns screenshots, notes, voice and screen
 ## ✨ Features
 
 - **Capture:** screenshot the visible tab, capture and annotate, or upload images (up to 6 per ticket).
-- **Annotate:** freehand draw, arrows (Shift snaps to 45°), rectangles, rounded rectangles, circles (stretch them into ovals), blur/redact (pixelate private data before it reaches the AI or the ticket), highlighter, text and crop, with undo/redo. Shapes can be selected, moved and resized.
+- **Annotate:** freehand draw, arrows (Shift snaps to 45°), rectangles, rounded rectangles, circles (stretch them into ovals), blur/redact (pixelate private data before it reaches the AI or the ticket), highlighter, text and crop, in four line/text sizes, with undo/redo. Shapes can be selected, moved and resized. Closing with unsaved drawing asks first.
 - **Voice notes:** dictate the bug description with the mic button, or your feedback in Refine with AI with the mic beside the chat box. It uses Chrome's built-in speech recognition, so it's free and needs no setup.
 - **Video recording** (optional): record a screen, window or tab with mic audio. Options include a webcam picture-in-picture, an automatic voice transcript added to your description, and trimming before you save.
 - **GIF recording:** record up to 12 seconds of the current tab as an animated GIF.
 - **AI ticket generation:** produces a structured ticket (Summary, Steps to Reproduce, Expected/Actual, Impact and more). It runs in the background, so you can close the popup, and you can cancel it.
-- **Batch reports:** paste, type or **dictate** a rough list of issues (say "next bug" between them), let the AI split it into separate bugs (it flags likely duplicates), review and attach screenshots, then generate a ticket for each. Refine any ticket with AI (typed or dictated feedback), copy them one by one, copy all, or export a CSV for Jira's importer.
+- **Batch reports:** paste, type or **dictate** a rough list of issues (say "next bug" between them), let the AI split it into separate bugs (it flags likely duplicates), review (set component and severity, attach screenshots, merge or remove with undo), then generate a ticket for each. Edit any ticket by hand or refine it with AI (typed or dictated feedback), go back to its previous version, copy them one by one, copy all, or export a CSV for Jira's importer.
 - **Insights & history:** the 📊 icon in the popup opens a page with the tickets you've generated (searchable, with thumbnails), how many were copied, tickets per day, top sites, severity and component breakdowns. Stored only in your browser; you can clear it or turn it off in Settings.
 - **Refine with AI:** chat with the AI to tweak the ticket ("make it shorter", "add a step for login").
 - **Rich copy:** copies the ticket as formatted HTML plus the screenshots (several screenshots are combined into one image), ready to paste into Jira, Linear and similar tools.
+- **Quick tour:** a short walkthrough opens the first time you use the popup. Replay it anytime from the **?** icon.
 - **Keyboard shortcuts:** capture screenshots and toggle voice notes without opening the popup.
 - **Configurable output:** choose which sections appear, add custom sections, product context, tech stack and summary/description writing rules. Settings can be exported and imported as JSON.
+- **Themes:** Midnight (the default), Paper, Blueprint, Terminal, Poster and Ember. Pick one under Settings → Appearance; it applies to the popup and BugReporter's own pages.
 - **Token usage:** shows the tokens used per ticket and the running total.
 
 > Video and GIF recordings are **not sent to the AI**. They are for download, so you can attach them to your ticket. Only screenshots and text are sent.
@@ -35,7 +37,7 @@ There's no build step. The extension is plain JavaScript.
 
 ## 🔑 Setup: add an API key
 
-1. Click the extension icon, then **⚙️** (or the "⬤ sign in" badge) to open Settings.
+1. Click the extension icon, then **⚙️** (or the "⬤ add key" badge) to open Settings.
 2. Choose an **AI provider** and paste your key:
 
    | Provider | Default model | Get a key |
@@ -103,14 +105,15 @@ Your work is saved automatically. Closing and reopening the popup keeps your scr
 | Section | What it controls |
 |---|---|
 | Voice Input | **Voice Language**: the language and accent you dictate in. Matching your accent (e.g. English (India)) noticeably improves voice-to-text accuracy. Applies to voice notes and video transcripts |
-| AI Provider | Provider, per-provider API keys (with a Test button) and an optional model override |
-| Domain Knowledge | Product description and tech stack, added to the prompt |
+| Appearance | Theme for the popup and BugReporter's own pages. The recording controls shown on websites keep their own look |
+| AI Provider | Provider, per-provider API keys (a key that passes **Test** is saved right away) and an optional model override |
+| About your product | What it does and what it's built with, added to the prompt |
 | Ticket Sections | Summary, Environment, Steps, Expected, Actual, Impact, Priority, Acceptance Criteria, Logs, Screenshots, Workaround, Additional Context, plus your own custom sections |
-| Output Formatting | Use Markdown (`code`, **bold**) for exact values instead of quotes |
-| Summary / Description | Title format and writing guidelines for the AI |
-| Popup UI Fields | Show/hide Component, Severity and Video Recording |
-| Capture Behavior | Delay before capture (0–5 s), useful for opening menus or hover states |
-| Video Recording | Webcam on/off, webcam position and size, recording quality |
+| Output Formatting | Show exact values as `code` and **bold** instead of in quotes |
+| Ticket title / Ticket description | Title format and writing rules for the AI |
+| Popup options | Show/hide Component, Severity and Video Recording |
+| Screenshot delay | Delay before capture (0–5 s), useful for opening menus or hover states |
+| Video recording (when turned on) | Quality, webcam on/off, webcam position and size |
 
 **Export** and **Import** (in the footer) share a team configuration as JSON. After importing, click **Save** to apply it.
 
@@ -134,6 +137,7 @@ batch.html / batch.js      Batch page: split a list into issues, review, generat
 history.html / history.js  Insights & history page (local ticket log, charts, CSV export)
 setting-data.json          Default settings applied on first install
 styles.css, toast.js, icons.js   Shared styles, toasts, SVG icons
+themes.css, theme.js       Colours and fonts of each theme, and the script that applies the chosen one
 lib/ticket-utils.js        Pure helpers shared by the service worker, popup and tests:
                            models, provider request/response handling, environment
                            parsing, Markdown→HTML
@@ -166,6 +170,16 @@ npm test
 ```
 
 Needs Node 20 or newer, with no dependencies to install. The tests cover the shared helpers in `lib/ticket-utils.js` and the service worker: `background.js` is loaded into a sandbox with a fake `chrome` API and a mocked `fetch`, so no API key or network is used. UI pages (popup, settings, annotator) are not unit-tested; check them by loading the unpacked extension.
+
+## 💬 Feedback and support
+
+- [Report an issue or request a feature](https://www.linkedin.com/in/sagar-bobade/)
+- [Rate Bug Reporter](https://chromewebstore.google.com/detail/ifiehfimgfiemenlcfgopapgjpdcpghm?utm_source=item-share-cb)
+- [Buy me a coffee](https://buymeacoffee.com/sagarbobade)
+
+These links are also in the popup's **?** menu and at the bottom of Settings.
+
+---
 
 ## ⚠️ Limitations
 

@@ -6,6 +6,9 @@
 <title>Batch Bug Reports</title>
 <link rel="stylesheet" href="styles.css">
 <style>
+  /* This page's text sits on darker and lighter cards, so its greys and smallest
+     size are a step up from the popup's: 4.5:1 contrast and 12px everywhere. */
+  :root { --text-xs: 12px; --text-muted: #b0bccd; --text-subtle: #a3b1c4; }
   body { min-height: 100vh; padding: 24px 16px 96px; }
   .page { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 
@@ -15,9 +18,13 @@
   .target { color: var(--text-subtle); }
 
   .steps { display: flex; gap: 8px; flex-wrap: wrap; }
-  .step { font-size: var(--text-sm); color: var(--text-subtle); padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius-full); }
-  .step.active { color: var(--text); border-color: var(--primary); background: rgba(79, 70, 229, 0.15); }
-  .step.done { color: var(--success); border-color: rgba(16, 185, 129, 0.4); }
+  .step { font: inherit; font-size: var(--text-sm); min-height: 28px; color: var(--text-muted); padding: 4px 12px; border: var(--bw) solid var(--border); border-radius: var(--radius-full); background: transparent; cursor: pointer; }
+  .step:hover:not(:disabled) { border-color: var(--text-muted); color: var(--text); }
+  .step:disabled { cursor: default; }
+  .step:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  h2:focus { outline: none; } /* focused by script when the step changes */
+  .step.active { color: var(--text); border-color: var(--primary); background: color-mix(in srgb, var(--accent) 15%, transparent); }
+  .step.done { color: var(--success-text); border-color: color-mix(in srgb, var(--success) 40%, transparent); }
 
   .card h2 { font-size: var(--text-lg); font-weight: 600; margin-bottom: 4px; }
   .card .hint { color: var(--text-muted); font-size: var(--text-sm); margin-bottom: 12px; }
@@ -25,15 +32,15 @@
   .row.end { justify-content: flex-end; }
   .spacer { flex: 1; }
 
-  .banner { padding: 10px 14px; border-radius: var(--radius-md); font-size: var(--text-sm); border: 1px solid; }
-  .banner.warn { border-color: rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.1); color: #fcd34d; }
+  .banner { padding: 10px 14px; border-radius: var(--radius-md); font-size: var(--text-sm); border: var(--bw) solid; }
+  .banner.warn { border-color: color-mix(in srgb, var(--warn) 50%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn-text); }
   .banner a { color: inherit; }
 
   #raw-text { min-height: 200px; font-size: var(--text-base); line-height: 1.5; }
-  #raw-text.dictating { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.12); }
+  #raw-text.dictating { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 12%, transparent); }
   .hint q { color: var(--text); }
-  #btn-dictate[aria-pressed="true"] { border-color: var(--danger); color: #fca5a5; }
-  .dictate-status { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: #fca5a5; }
+  #btn-dictate[aria-pressed="true"] { border-color: var(--danger); color: var(--danger-text); }
+  .dictate-status { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--danger-text); }
   .dictate-status[hidden] { display: none; }
   .rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); animation: rec-pulse 1s ease-in-out infinite; }
   @keyframes rec-pulse { 50% { opacity: 0.3; } }
@@ -41,81 +48,112 @@
 
   /* Screenshot pool */
   .pool { display: flex; gap: 8px; flex-wrap: wrap; }
-  .pool-item { position: relative; width: 96px; height: 64px; border-radius: var(--radius-md); overflow: hidden; border: 1px solid var(--border); background: #000; }
+  .pool-item { position: relative; width: 168px; height: 105px; border-radius: var(--radius-md); overflow: hidden; border: var(--bw) solid var(--border); background: #000; }
   .pool-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .pool-item .num { position: absolute; left: 4px; bottom: 4px; font-size: 10px; background: rgba(0,0,0,.75); color: #fff; padding: 0 4px; border-radius: 3px; }
-  .pool-item .del { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border: none; border-radius: 4px; background: rgba(0,0,0,.75); color: #fff; cursor: pointer; font-size: 11px; line-height: 1; }
-  .pool-item .del:hover, .pool-item .del:focus-visible { background: var(--danger); }
+  .pool-open { display: block; width: 100%; height: 100%; padding: 0; border: none; background: none; cursor: zoom-in; }
+  .pool-open:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+  .pool-item .num { position: absolute; left: 4px; bottom: 4px; font-size: 12px; pointer-events: none; background: rgba(0,0,0,.75); color: #fff; padding: 0 4px; border-radius: calc(3px * var(--round)); }
+  .pool-item .del { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border: none; border-radius: calc(4px * var(--round)); background: rgba(0,0,0,.75); color: #fff; cursor: pointer; font-size: 12px; line-height: 1; }
+  .pool-item .del:hover, .pool-item .del:focus-visible { background: var(--danger); color: var(--on-danger); }
   .pool-empty { color: var(--text-subtle); font-size: var(--text-sm); }
 
   /* Review list */
-  .issue { display: grid; grid-template-columns: auto 1fr; gap: 10px 12px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+  .issue { display: grid; grid-template-columns: auto 1fr; gap: 10px 12px; padding: 14px; border: var(--bw) solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
   .issue.excluded { opacity: 0.55; }
   .issue + .issue { margin-top: 10px; }
-  .issue-head { display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 6px; }
+  .issue-head { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 28px; cursor: pointer; align-self: start; }
+  .issue-head input { width: 24px; height: 24px; accent-color: var(--primary-light); cursor: pointer; }
+  .issue-context { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .issue-context.one { grid-template-columns: 1fr; }
+  .issue-context > div { display: flex; flex-direction: column; gap: 8px; }
+  .issue-note { font-size: var(--text-sm); color: var(--warn-text); }
+  .field-error { font-size: var(--text-sm); color: var(--danger-text); }
+  .issue-body [aria-invalid="true"] { border-color: var(--danger-line); }
   .issue-num { font-weight: 700; color: var(--text-muted); font-size: var(--text-sm); }
   .issue-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .issue-body label { font-size: var(--text-xs); color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
   .issue-title { font-weight: 600; font-size: var(--text-base) !important; }
   .issue-details { min-height: 70px !important; }
-  .dup { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--text-sm); color: #fcd34d; }
+  .dup { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--text-sm); color: var(--warn-text); }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; }
-  .chip { width: 56px; height: 38px; padding: 0; border-radius: var(--radius-sm); overflow: hidden; border: 2px solid transparent; background: #000; cursor: pointer; opacity: .55; position: relative; }
-  .chip img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .chip[aria-pressed="true"] { border-color: var(--primary-light); opacity: 1; }
-  .chip span { position: absolute; left: 2px; bottom: 1px; font-size: 9px; color: #fff; background: rgba(0,0,0,.7); padding: 0 3px; border-radius: 2px; }
-  .issue-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-  .btn-sm { padding: 4px 10px; font-size: var(--text-xs); }
+  .chip-wrap { position: relative; width: 128px; height: 80px; }
+  .chip { width: 100%; height: 100%; padding: 0; border-radius: var(--radius-md); overflow: hidden; border: 2px solid var(--border-light); background: #000; cursor: pointer; position: relative; display: block; }
+  .chip img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: .6; }
+  .chip:hover img, .chip[aria-pressed="true"] img { opacity: 1; }
+  .chip[aria-pressed="true"] { border-color: var(--accent-bright); }
+  .chip:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  .chip span { position: absolute; left: 4px; bottom: 4px; font-size: 12px; color: #fff; background: rgba(0,0,0,.75); padding: 0 5px; border-radius: calc(3px * var(--round)); }
+  .chip[aria-pressed="true"] span { background: var(--primary); color: var(--on-accent); }
+  .chip[aria-pressed="true"] span::before { content: "✓ "; }
+  .chip-view { position: absolute; right: 5px; bottom: 5px; width: 24px; height: 24px; padding: 0; border: none; border-radius: calc(4px * var(--round)); display: grid; place-items: center; background: rgba(0,0,0,.75); color: #fff; cursor: zoom-in; }
+  .chip-view svg { width: 14px; height: 14px; }
+  .chip-view:hover, .chip-view:focus-visible { background: var(--primary); outline: none; color: var(--on-accent); }
 
-  .sticky-bar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(15, 23, 42, 0.96); border-top: 1px solid var(--border); padding: 12px 16px; z-index: 10; }
+  /* Enlarged screenshot */
+  .viewer { margin: auto; width: min(1200px, calc(100vw - 32px)); max-width: none; max-height: calc(100vh - 32px); padding: 12px; border: var(--bw) solid var(--border-light); border-radius: var(--radius-xl); background: var(--bg); color: var(--text); }
+  .viewer::backdrop { background: rgba(0, 0, 0, .75); }
+  .viewer-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .viewer-bar span { flex: 1; font-size: var(--text-sm); color: var(--text-muted); }
+  .viewer img { display: block; margin: 0 auto; max-width: 100%; max-height: calc(100vh - 110px); object-fit: contain; }
+  .issue-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .btn:focus-visible { outline-color: var(--accent-text); }
+  .btn-danger { color: var(--danger-text); border-color: var(--danger-line); }
+  .btn-danger:hover:not(:disabled) { background: var(--danger-dark); color: var(--on-danger); }
+  .btn-sm { min-height: 28px; padding: 4px 12px; font-size: var(--text-xs); }
+  .btn-sm svg { width: 12px; height: 12px; }
+
+  .sticky-bar { position: fixed; left: 0; right: 0; bottom: 0; background: color-mix(in srgb, var(--bg) 96%, transparent); border-top: var(--bw) solid var(--border); padding: 12px 16px; z-index: 10; }
   .sticky-inner { max-width: 920px; margin: 0 auto; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .sticky-inner .summary { color: var(--text-muted); font-size: var(--text-sm); }
 
   /* Results */
-  .result { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); overflow: hidden; }
+  .result { border: var(--bw) solid var(--border); border-radius: var(--radius-lg); background: var(--surface); overflow: hidden; }
   .result + .result { margin-top: 10px; }
   .result-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; flex-wrap: wrap; }
   .result-title { font-weight: 600; flex: 1; min-width: 200px; overflow-wrap: anywhere; }
-  .pill { font-size: var(--text-xs); padding: 2px 8px; border-radius: var(--radius-full); border: 1px solid var(--border); color: var(--text-muted); white-space: nowrap; }
-  .pill.generating { color: #c7d2fe; border-color: var(--primary-light); }
-  .pill.done { color: #6ee7b7; border-color: rgba(16, 185, 129, .5); }
-  .pill.failed { color: #fca5a5; border-color: rgba(239, 68, 68, .5); }
+  .pill { font-size: var(--text-xs); padding: 2px 8px; border-radius: var(--radius-full); border: var(--bw) solid var(--border); color: var(--text-muted); white-space: nowrap; }
+  .pill.generating { color: var(--accent-text2); border-color: var(--primary-light); }
+  .pill.done { color: var(--success-text); border-color: color-mix(in srgb, var(--success) 50%, transparent); }
+  .pill.failed { color: var(--danger-text); border-color: color-mix(in srgb, var(--danger) 50%, transparent); }
   .pill.copied { color: var(--text); border-color: var(--border-light); }
-  .result-body { border-top: 1px solid var(--border); padding: 12px 14px; font-size: var(--text-sm); line-height: 1.6; }
+  .result-body { border-top: var(--bw) solid var(--border); padding: 12px 14px; font-size: var(--text-sm); line-height: 1.6; }
   .result-body h2, .result-body h3, .result-body h4 { font-size: var(--text-base); margin: 10px 0 4px; }
   .result-body h2:first-child { margin-top: 0; }
   .result-body ul, .result-body ol { padding-left: 20px; }
-  .result-body code { background: var(--surface2); padding: 0 4px; border-radius: 3px; }
+  .result-body code { background: var(--surface2); padding: 0 4px; border-radius: calc(3px * var(--round)); }
   .result-body br { content: ""; display: block; margin-top: 4px; }
-  .result-error { color: #fca5a5; font-size: var(--text-sm); padding: 0 14px 12px; }
+  .result-note { color: var(--text-muted); font-size: var(--text-sm); padding: 0 14px 10px; }
+  .ticket-editor { border-top: var(--bw) solid var(--border); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .ticket-editor textarea { min-height: 280px; resize: vertical; font-size: var(--text-sm); line-height: 1.6; }
+  .result-error { color: var(--danger-text); font-size: var(--text-sm); padding: 0 14px 12px; }
   .progress { color: var(--text-muted); font-size: var(--text-sm); }
 
   /* Refine with AI (per ticket) */
   .btn.active { color: var(--text); border-color: var(--primary-light); }
   .refine-bar {
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%;
-    padding: 10px 14px; border: none; border-top: 1px dashed var(--border-light);
-    background: rgba(79, 70, 229, 0.08); color: var(--text); cursor: pointer; text-align: left;
+    padding: 10px 14px; border: none; border-top: var(--bw) dashed var(--border-light);
+    background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--text); cursor: pointer; text-align: left;
     font: inherit;
   }
-  .refine-bar:hover, .refine-bar:focus-visible { background: rgba(79, 70, 229, 0.18); outline: none; }
-  .refine-bar-label { font-weight: 600; font-size: var(--text-sm); color: #c7d2fe; }
+  .refine-bar:hover, .refine-bar:focus-visible { background: color-mix(in srgb, var(--accent) 18%, transparent); outline: none; }
+  .refine-bar-label { font-weight: 600; font-size: var(--text-sm); color: var(--accent-text2); }
   .refine-bar-hint { font-size: var(--text-xs); color: var(--text-muted); }
   .refine-top { display: flex; align-items: center; justify-content: space-between; }
-  .refine-heading { font-weight: 600; font-size: var(--text-sm); color: #c7d2fe; }
-  .refine-close { width: 24px; height: 24px; border: none; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; }
+  .refine-heading { font-weight: 600; font-size: var(--text-sm); color: var(--accent-text2); }
+  .refine-close { width: 24px; height: 24px; border: none; border-radius: calc(6px * var(--round)); background: transparent; color: var(--text-muted); cursor: pointer; }
   .refine-close:hover, .refine-close:focus-visible { background: var(--surface2); color: var(--text); outline: none; }
-  .refine-panel { border-top: 1px solid var(--border); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; background: rgba(15, 23, 42, 0.35); }
+  .refine-panel { border-top: var(--bw) solid var(--border); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; background: color-mix(in srgb, var(--bg) 35%, transparent); }
   .refine-chat { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
   .refine-msg { font-size: var(--text-sm); line-height: 1.45; padding: 6px 10px; border-radius: var(--radius-md); max-width: 85%; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .refine-msg.user { align-self: flex-end; background: rgba(79, 70, 229, 0.25); color: var(--text); }
+  .refine-msg.user { align-self: flex-end; background: color-mix(in srgb, var(--accent) 25%, transparent); color: var(--text); }
   .refine-msg.ai { align-self: flex-start; background: var(--surface2); color: var(--text-muted); }
   .refine-msg.pending { font-style: italic; }
   .refine-row { display: flex; gap: 8px; align-items: flex-end; }
   .refine-input { flex: 1; min-height: 44px !important; resize: vertical; }
-  .refine-mic.recording { border-color: var(--danger); color: #fca5a5; }
-  .refine-send.stop { background: transparent; border: 1px solid var(--danger); color: #fca5a5; }
-  .refine-send.stop:hover { background: var(--danger); color: #fff; }
+  .refine-mic.recording { border-color: var(--danger); color: var(--danger-text); }
+  .refine-send.stop { background: transparent; border: var(--bw) solid var(--danger); color: var(--danger-text); }
+  .refine-send.stop:hover { background: var(--danger); color: var(--on-danger); }
   @media (max-width: 560px) { .refine-row { flex-wrap: wrap; } .refine-input { flex-basis: 100%; } }
 
   [hidden] { display: none !important; }
@@ -126,6 +164,8 @@
     .issue-head { flex-direction: row; padding-top: 0; }
   }
 </style>
+  <link rel="stylesheet" href="themes.css">
+  <script src="theme.js"></script>
 </head>
 <body>
 <div class="page">
@@ -135,22 +175,26 @@
       <p>Paste a list of issues, review how they were split, then generate a ticket for each.
         <br><span class="target" id="target-label"></span></p>
     </div>
-    <div class="steps" aria-label="Progress">
-      <span class="step" id="step-input">1 · Describe</span>
-      <span class="step" id="step-review">2 · Review</span>
-      <span class="step" id="step-results">3 · Tickets</span>
-    </div>
+    <nav class="steps" aria-label="Steps">
+      <button type="button" class="step" id="step-input">1 · Describe</button>
+      <button type="button" class="step" id="step-review">2 · Review</button>
+      <button type="button" class="step" id="step-results">3 · Tickets</button>
+    </nav>
   </header>
 
   <div id="milestone-slot"></div>
 
   <div class="banner warn" id="key-banner" hidden>
-    No API key for the selected AI provider. <a href="settings.html" target="_blank">Add one in Settings</a>, then come back.
+    No API key for the selected AI provider. <a href="settings.html" target="_blank">Add one in Settings</a>; this page unlocks as soon as it's saved.
   </div>
 
   <!-- Step 1 -->
   <section class="card" id="section-input">
-    <h2>1. Describe the issues</h2>
+    <div class="row">
+      <h2 tabindex="-1">1. Describe the issues</h2>
+      <span class="spacer"></span>
+      <button class="btn btn-secondary btn-sm" id="btn-to-review" hidden></button>
+    </div>
     <p class="hint">Type, paste or dictate. One issue per line works best, but rough notes are fine. Up to <span id="max-issues"></span> issues per batch. Include where it happens and what you expected.
       <br><strong>Dictating?</strong> Say <q>next bug</q> between issues to start a new line. Chrome sends the audio to Google's speech service to transcribe it; BugReporter only receives the text.</p>
     <textarea id="raw-text" aria-label="Issues to report" placeholder="- Save button on Profile page does nothing when the phone field is empty
@@ -159,6 +203,7 @@
     <div class="row mt-md">
       <button class="btn btn-secondary" id="btn-dictate" aria-pressed="false" title="Dictate your issues. Say “next bug” between them">🎙 Dictate</button>
       <span class="dictate-status" id="dictate-status" role="status" hidden><span class="rec-dot" aria-hidden="true"></span><span id="dictate-text">Listening… 0:00</span></span>
+      <span class="progress" id="split-status" role="status"></span>
       <span class="spacer"></span>
       <button class="btn btn-secondary" id="btn-split-lines" title="No AI call: each non-empty line becomes one issue">Split by line</button>
       <button class="btn btn-primary" id="btn-split-ai">✨ Split with AI</button>
@@ -171,16 +216,17 @@
       <h2 style="margin:0">Screenshots</h2>
       <span class="spacer"></span>
       <input type="file" id="pool-upload" accept="image/png,image/jpeg,image/webp" multiple hidden>
+      <button class="btn btn-ghost btn-sm" id="btn-pool-copy-all" title="Copy all screenshots as one image" hidden></button>
       <button class="btn btn-ghost btn-sm" id="btn-pool-add">Add images</button>
     </div>
-    <p class="hint">From your current report, plus any you add or paste (⌘/Ctrl+V). Attach them to issues in the review step.</p>
+    <p class="hint">From your current report, plus any you add or paste (⌘/Ctrl+V). Click one to enlarge it. Attach them to issues in the review step.</p>
     <div class="pool" id="pool"></div>
   </section>
 
   <!-- Step 2 -->
   <section id="section-review" hidden>
     <div class="row mb-md">
-      <h2 style="font-size: var(--text-lg)">2. Review the issues</h2>
+      <h2 tabindex="-1" style="font-size: var(--text-lg)">2. Review the issues</h2>
       <span class="spacer"></span>
       <button class="btn btn-ghost btn-sm" id="btn-back-input">← Edit text</button>
       <button class="btn btn-secondary btn-sm" id="btn-add-issue">+ Add issue</button>
@@ -191,15 +237,15 @@
   <!-- Step 3 -->
   <section id="section-results" hidden>
     <div class="row mb-md">
-      <h2 style="font-size: var(--text-lg)">3. Tickets</h2>
-      <span class="progress" id="progress"></span>
+      <h2 tabindex="-1" style="font-size: var(--text-lg)">3. Tickets</h2>
+      <span class="progress" id="progress" role="status"></span>
       <span class="spacer"></span>
       <button class="btn btn-ghost btn-sm" id="btn-back-review">← Back to review</button>
       <button class="btn btn-danger btn-sm" id="btn-cancel" hidden>Cancel remaining</button>
     </div>
     <div class="row mb-md">
       <button class="btn btn-primary btn-sm" id="btn-copy-all">Copy all</button>
-      <button class="btn btn-secondary btn-sm" id="btn-export-csv" title="Columns: Summary, Description, Page URL — ready for Jira's CSV import">Export CSV</button>
+      <button class="btn btn-secondary btn-sm" id="btn-export-csv" title="Columns: Summary, Description, Page URL, Component, Severity. Ready for Jira's CSV import">Export CSV</button>
       <span class="spacer"></span>
       <button class="btn btn-ghost btn-sm" id="btn-new-batch">Start a new batch</button>
     </div>
@@ -214,6 +260,16 @@
     <button class="btn btn-primary" id="btn-generate">Generate tickets</button>
   </div>
 </div>
+
+<dialog class="viewer" id="viewer" aria-label="Screenshot">
+  <div class="viewer-bar">
+    <span id="viewer-label" role="status"></span>
+    <button class="btn btn-secondary btn-sm" id="viewer-prev">← Previous</button>
+    <button class="btn btn-secondary btn-sm" id="viewer-next">Next →</button>
+    <button class="btn btn-secondary btn-sm" id="viewer-close" autofocus>Close</button>
+  </div>
+  <img id="viewer-img" alt="">
+</dialog>
 
 <script src="icons.js"></script>
 <script src="lib/ticket-utils.js"></script>

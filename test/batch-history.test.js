@@ -50,6 +50,22 @@ test("issueToNote joins title and details without repeating", () => {
   assert.equal(U.issueToNote({ title: "T", details: "D" }), "T\n\nD");
   assert.equal(U.issueToNote({ title: "T", details: "" }), "T");
   assert.equal(U.issueToNote({ title: "T", details: "T" }), "T");
+  assert.equal(U.issueToNote({ title: "", details: "D" }), "D");
+});
+
+test("issueToNote adds component and severity only when set", () => {
+  assert.equal(U.issueToNote({ title: "T", details: "D", component: " Checkout ", severity: "High" }),
+    "T\n\nD\n\nComponent/Area: Checkout\nSeverity: High");
+  assert.equal(U.issueToNote({ title: "T", component: "", severity: "Low" }), "T\n\nSeverity: Low");
+});
+
+test("normalizePageUrl completes addresses and rejects anything else", () => {
+  assert.equal(U.normalizePageUrl("  "), "");
+  assert.equal(U.normalizePageUrl("https://app.io/a?b=1"), "https://app.io/a?b=1");
+  assert.equal(U.normalizePageUrl("app.io/a"), "https://app.io/a");
+  assert.equal(U.normalizePageUrl("localhost:3000/x"), "http://localhost:3000/x");
+  assert.equal(U.normalizePageUrl("file:///tmp/a.html"), "file:///tmp/a.html");
+  for (const bad of ["not a url", "profile", "https://", "javascript:alert(1)"]) assert.equal(U.normalizePageUrl(bad), null, bad);
 });
 
 test("estimateBatchTokens scales with issues and images", () => {

@@ -22,7 +22,7 @@ BugReporter turns screenshots, notes and voice into a ready-to-paste bug ticket 
 | Upload images | Popup → Upload | PNG/JPEG/WebP, multi-select, fills up to the limit |
 | Max 6 screenshots | `MAX_SCREENSHOTS` in popup.js | Grid shows at most 3 empty placeholders |
 | Edit existing screenshot | ✏️ on thumbnail (capture or result panel) | Reopens the annotator and replaces in place |
-| Preview modal | Click thumbnail; 👁 on GIF/video rows; click result-panel GIF | ←/→/Esc for screenshots. GIF/video open in single mode (`showMediaPreview`, no arrows). All closes go through `closePreview()`, which pauses and unloads the video |
+| Preview modal | Click a screenshot, GIF or video tile; click result-panel GIF | ←/→/Esc for screenshots. GIF/video open in single mode (`showMediaPreview`, no arrows). All closes go through `closePreview()`, which pauses and unloads the video |
 | Voice-to-text note | 🎙️ mic button | Web Speech API running in the **content script** of the active page, live transcript into the note |
 | Video recording | Popup → Record Video (off by default; enable in Settings) | `recorder.html` uses `getDisplayMedia`, mic mix, optional webcam PiP, transcript, trimming |
 | GIF recording | Popup → Record GIF | tabCapture → offscreen doc → gif.js. 12 fps, max 12 s, max 1280 px wide |
@@ -45,6 +45,7 @@ BugReporter turns screenshots, notes and voice into a ready-to-paste bug ticket 
 ```
 manifest.json              MV3 config, permissions, commands, content script
 background.js              Service worker: prompts, AI calls, generation state, screenshot, GIF orchestration
+tour.js                    Popup quick tour + "?" help menu
 popup.html / popup.js      Main UI (≈1.5k lines HTML with inline CSS, ≈2k lines JS)
 content.js                 Injected into every page: speech recognition + page meta
 annotate.html / .js        Full-tab screenshot annotation editor (canvas)
@@ -55,6 +56,8 @@ offscreen.html / .js       Offscreen document: tab-capture GIF encoding (+ legac
 settings.html / .js        Options page (opened in a tab, not via options_page)
 setting-data.json          Default settings seeded on first install
 styles.css                 Shared design tokens/components (loaded by popup, annotate, settings, recorder)
+themes.css                 Every theme's colours, fonts, radii and borders as CSS variables (loaded last in each page's <head>)
+theme.js                   BugReporterTheme: theme list, applies the chosen one before the page is drawn
 toast.js                   Global showToast() + injected toast CSS
 icons.js                   Lucide SVG strings; `icons`, getIcon(), createIcon()
 lib/ticket-utils.js        Pure helpers (models, provider requests/responses, env parsing, Markdown→HTML).
@@ -104,7 +107,7 @@ Contexts communicate in two ways:
 | `bugReporterAnnotationData` | popup.js, annotate.js | both | `{screenshot, completed, returnTabId, editIndex?, fromResultPanel?, result?}` |
 | `bugReporterVideoRecording` | popup.js, recorder.js | popup.js | `{targetTabId, captureDelay}` → `{videoBlobBase64, videoMimeType, videoExtension, transcript, transcriptAdded, trimMetadata?}` |
 | `bugReporterHistory` | background.js (serialized `withHistory` chain) | history.js | Array of entries `{id, createdAt, source: single\|batch, summary, ticket, note, pageUrl, site, severity, component, provider, model, tokens, screenshotCount, hasVideo, hasGif, thumbnail (JPEG ~240px), copiedAt, copyCount}`. Pruned to 200 and `historyRetentionDays` (default 90, 0 = no limit) on every write |
-| `bugReporterBatch` | batch.js | batch.js | `{target {tabId,pageUrl,pageTitle}, env, rawText, pool[dataUrl], issues[{id, include, title, details, duplicateOf (issue id), shots[pool idx], pageUrl, status, ticket, error, truncated, historyId, copied}], phase: input\|review\|results}` |
+| `bugReporterBatch` | batch.js | batch.js | `{target {tabId,pageUrl,pageTitle}, env, rawText, pool[dataUrl], issues[{id, include, title, details, duplicateOf (issue id), shots[pool idx], pageUrl, component, severity ("" = AI decides), status, ticket, error, truncated, historyId, copied, keepTicket, previousTicket {ticket, historyId, chat, truncated}, editDraft (null = not editing), chat, refineOpen, refineDraft, refinePending}], phase: input\|review\|results}` |
 | `bugReporterMilestones` | background.js (`recordUsage`, serialized) | popup/batch/history | `{lastCelebrated, pending}`. Series 50, 100, 250, 500, 1000, then every 1000 (`evaluateMilestone`). Missing state = first run of this version: the current count counts as celebrated, so existing users start from their next milestone |
 | `bugReporterBatchLaunch` | popup.js | batch.js | `{targetTabId, pageUrl, pageTitle, at}` written when the popup opens the batch page |
 | `bugReporterGifRecording` | background (on behalf of offscreen) | popup.js | `{isRecording, rendering, startTime}` → `{gifBlobBase64, completed}` or `{error}` |
@@ -122,11 +125,13 @@ Contexts communicate in two ways:
 | `GENERATION_COMPLETE` | bg → popup | Push notification of result (popup may be closed) |
 | `GET_USAGE_STATS` | popup → bg | Cumulative token stats |
 | `IMPROVE_TICKET` | popup → bg | Chat refinement (synchronous reply) |
+| `HISTORY_SET_TICKET` | popup → bg | `{id, ticket}` — the ticket was edited by hand or an earlier version restored; updates the history entry |
 | `MILESTONE_SEEN` | popup/batch → bg | Clears `bugReporterMilestones.pending` after the celebration card was acted on or dismissed |
 | `SHORTCUT_TOGGLE_MIC` | bg → popup | Mic shortcut while the popup is open: popup dictates into the chat box when a ticket is on screen, else the description |
 | `CANCEL_REQUEST` | popup → bg | `{requestId}` — aborts a refine (`REFINE_NOTE` / `IMPROVE_TICKET` sent with that `requestId`); the request then replies `{ok:false, cancelled:true}`. `{ok:false}` if nothing was running |
-| `SPLIT_ISSUES` | batch → bg | `{text, spoken}` → `{issues:[{title, details, duplicateOf}]}`. Prompt from `buildSplitPrompt` handles typed lists and dictated monologues (spoken cues, steps kept together, self-corrections, filler); `spoken` adds a "dictated by voice" line. JSON mode where the provider supports it; parsed by `parseIssueList` (max 15) |
+| `SPLIT_ISSUES` | batch → bg | `{text, spoken, requestId}` (stoppable with `CANCEL_REQUEST`) → `{issues:[{title, details, duplicateOf}]}`. Prompt from `buildSplitPrompt` handles typed lists and dictated monologues (spoken cues, steps kept together, self-corrections, filler); `spoken` adds a "dictated by voice" line. JSON mode where the provider supports it; parsed by `parseIssueList` (max 15) |
 | (batch refine) | batch → bg | Each ready ticket ends with a "✨ Refine with AI" bar that opens (✕ closes) a per-ticket chat that reuses `IMPROVE_TICKET` (with `requestId`, the issue's screenshots and `historyId`) and `CANCEL_REQUEST`. Chat, draft and open state are saved per issue (`chat`, `refineDraft`, `refineOpen`); `refinePending` puts an interrupted message back into the input after a reload. Regenerate starts a fresh conversation |
+| (batch page behaviour) | batch | Steps are buttons (`canOpen`, `setPhase`), locked while the AI works. Regenerate keeps the ticket until a new one arrives (`keepTicket`, `settle`); regenerate, refine and hand edits each save `previousTicket`, and "Restore previous" swaps the two and syncs history with `HISTORY_SET_TICKET`. Remove, merge and deleting a screenshot offer Undo in a toast (`offerUndo`, latest one only). Page addresses go through `TicketUtils.normalizePageUrl`; a bad one blocks Generate. Component/Severity follow "Popup options" (`enabledFields`). Settings changes apply live via `storage.onChanged`. Progress shows in `document.title` |
 | `GENERATE_BATCH_TICKET` | batch → bg | `{jobId, payload, history}` → `{ticket, tokenUsage, truncated, historyId}` directly (no generation-state polling; doesn't touch the popup's state). The page runs 2 at a time |
 | `CANCEL_BATCH` | batch → bg | Aborts one `jobId`, or all in-flight batch tickets |
 | `HISTORY_MARK_COPIED` | popup/batch/history → bg | Sets `copiedAt` (first copy) and bumps `copyCount` |
@@ -182,12 +187,13 @@ Contexts communicate in two ways:
 ### Screenshot annotation (`annotate.js`)
 - Popup stores `{screenshot, returnTabId, editIndex?}` → opens `annotate.html`.
 - Canvas is at full image resolution and CSS-scaled to fit. `baseCanvas` holds the raster base, and annotations are objects drawn on top.
-- Tools: **draw** (freehand), **arrow** (Shift snaps to 45°), **rect**, **roundrect** (rounded corners; radius = ¼ of the short side, capped), **ellipse** (always drawn as a circle, then 8 handles stretch it into an oval; hit-test is the oval, not its box), **highlight** (thick, ~38% alpha), **text** (inline input, double-click to edit, resizable), **blur** (`BlurAnnotation`, a box shape that pixelates the base layer beneath it, block size ≥ 14 px; movable/resizable until committed), **crop**. Fixed 10-color palette (`PALETTE` in annotate.js: Red default, Orange, Yellow, Green, Teal, Blue, Purple, Pink, Black, White), keys 1–9/0, ←/→ within the swatch group; picking a color with a shape selected recolors it; last color remembered in `bugReporterAnnotateColor`. Text gets a light outline when its color is dark.
+- Tools: **draw** (freehand), **arrow** (Shift snaps to 45°), **rect**, **roundrect** (rounded corners; radius = ¼ of the short side, capped), **ellipse** (always drawn as a circle, then 8 handles stretch it into an oval; hit-test is the oval, not its box), **highlight** (thick, ~38% alpha), **text** (inline input, double-click to edit, resizable), **blur** (`BlurAnnotation`, a box shape that pixelates the base layer beneath it, block size ≥ 14 px; movable/resizable until committed), **crop**. Fixed 10-color palette (`PALETTE` in annotate.js: Red default, Orange, Yellow, Green, Teal, Blue, Purple, Pink, Black, White), keys 1–9/0, ←/→ within the swatch group; picking a color with a shape selected recolors it; last color remembered in `bugReporterAnnotateColor`. Four sizes (`SIZES`, buttons or `[` / `]`) set line thickness and text size together, resize the selected mark, and are remembered in `bugReporterAnnotateSize`. Text gets a light outline when its color is dark.
 - Annotation classes: `Annotation` → `RectAnnotation` (→ `BoxShapeAnnotation` → `RoundRectAnnotation`, `EllipseAnnotation`), `ArrowAnnotation`, `DrawingAnnotation`, `TextAnnotation`. `BoxShapeAnnotation` adds n/s/e/w edge handles and flips cleanly when an edge is dragged past the opposite one. They are selectable, movable and resizable. Enter commits to base, Delete removes.
 - History: up to 30 JSON snapshots (base PNG + annotations). Ctrl/Cmd+Z undo, Ctrl+Y / Cmd+Shift+Z redo.
-- Crop rasterizes the current canvas and **drops uncommitted annotations**.
+- Crop deselects first (so outlines and handles aren't baked in), then rasterizes the current canvas; annotations become part of the picture.
+- Unsaved work: `hasChanges()` compares the current history entry with the untouched screenshot (`state.initialEntry`), so undoing everything counts as clean. Discard asks in a `<dialog>`, `beforeunload` guards the tab, and Esc only deselects or leaves crop. Without a screenshot the page shows an explanation instead of the tools.
 - Keys: Esc clears the selection, or discards if nothing is selected. Ctrl/Cmd+Enter saves.
-- Save writes `result` + `completed:true`, focuses the return tab and closes. Popup `checkAnnotationResult()` either replaces at `editIndex` or appends.
+- Save writes `result` + `completed:true`, says to click the BugReporter icon (an extension can't reliably reopen its popup), then focuses the return tab and closes after 1.8 s. Popup `checkAnnotationResult()` either replaces at `editIndex` or appends.
 
 ### Video (`recorder.js`), only when enabled in Settings
 - Popup stores `{targetTabId, captureDelay}` → opens `recorder.html`.
@@ -220,33 +226,44 @@ Contexts communicate in two ways:
 ## 6. UI / UX
 
 ### Popup layout (≈400 px wide, dark slate theme)
-1. **Header:** logo (`icons/icon2.png`), title, page domain, auth badge ("⬤ sign in" / "⬤ connected", click → settings), ⚙️ settings.
+1. **Header:** logo (`icons/icon2.png`), title, page domain, auth badge ("⬤ add key" / "⬤ connected", click → settings), ⚙️ settings.
 2. **Stepper:** 1 Capture → 2 Describe → 3 Generate. Auto-advances: no screenshots → step 1; screenshots but no note → step 2; else step 3.
 3. **Capture panel**
    - Screenshot grid (thumbs with #n, ✏️ edit, ✕ delete with confirm), count badge, "Clear All" (shown when there are 2+).
    - Button grid: Capture, Capture & Annotate, Upload, Record Video (if enabled), Record GIF (ⓘ tooltips; clicking the ⓘ is swallowed). Tooltips use one shared `position: fixed` `.floating-tooltip` placed by popup.js and clamped to the viewport, because a CSS `::after` got clipped at the popup edges.
-   - Video/GIF preview rows with ⬇ download and ✕ delete.
+   - GIF and video appear as tiles in the same grid (badge, ⬇ download always visible, ✕ delete).
    - Description: mic button + timer, note textarea (fixed height, scrolls, ✕ clear).
    - Component (text) + Severity (Critical/High/Medium/Low), each toggleable in settings.
    - Generate button (disabled until there is a screenshot **or** a note), loading bar, Cancel.
-4. **Result panel** (replaces the capture panel)
-   - Read-only ticket textarea, "↺ redo" (regenerate), "⎘ Copy".
+4. **Action bar** (`#action-bar`, sticky at the bottom, shared by both panels): errors, Generate, progress, Cancel. Over a finished ticket it only shows while redoing or after an error.
+5. **Result panel** (replaces the capture panel)
+   - The ticket is shown formatted (`#ticket-view`); **Edit** swaps in the Markdown textarea. Change the text only through `setTicketText()`. A redo leaves the ticket on screen until the new one arrives; a redo or refine keeps the replaced version in `state.previousTicket` ("Restore previous version" swaps them).
+   - "Edit", "↺ Redo" (write it again), "⎘ Copy".
    - Token usage chips.
    - Collapsible "edit inputs" with note/component/severity + Regenerate.
+   - **Copying screenshots:** each screenshot has a copy icon at its bottom right on hover/focus (`makeMediaCopyButton` + `.media-item`), and "Copy all" (2+ screenshots) puts one labelled composite PNG on the clipboard. The batch page's screenshot pool has the same. GIFs and videos have no copy button: Chrome's clipboard takes only text/HTML/PNG, so they're download-only.
+   - In the capture panel, screenshots, the GIF and the video are tiles in one "Media" grid (`renderGrid`, `buildRecordingTile`); Clear All and the count cover all of them.
    - Screenshot strip (click copies the image, 👁 opens the preview modal with ←/→, hover ✏️ edits), video player, GIF preview with download/remove.
    - "Refine with AI" chat (Enter sends, Shift+Enter newline).
    - "← Start new bug report" (confirm, wipes everything).
-5. **Overlays:** toast stack, confirm dialog (promise-based `showConfirmDialog`), image preview modal.
+6. **Quick tour** (`tour.js`): opens once by itself, on an empty popup only (`maybeStartTour`; `bugReporterTourSeen` is set when it starts). Replay from the header's ? menu (opens on click, or after hovering for 1 second), which also holds the feedback, rating and Buy me a coffee links (repeated at the bottom of Settings). Steps whose target is hidden are skipped, so over a finished ticket it explains that screen. The last step depends on whether a key is set.
+7. **Overlays:** toast stack, confirm dialog (promise-based `showConfirmDialog`), image preview modal.
 
 Emojis in popup markup are swapped for Lucide SVGs at load (`replaceEmoji` in popup.js using `icons.js`). Buttons whose innerHTML is rewritten later (e.g. after capture) may show the raw emoji again.
 
 ### Design tokens
-Popup/`styles.css`: `--bg #0f172a`, `--surface #1e293b`, `--border #334155`, `--accent/--primary #4f46e5` (indigo), `--text #f1f5f9`, `--muted #94a3b8`, `--success #10b981`, `--danger #ef4444`, radius 8 px, system font stack. The video chip uses red, the GIF chip and button use violet (`--accent2`, `#7c3aed`). `toast.js` defaults reference an older palette (`#e8ff47` lime, Syne/JetBrains Mono) as fallbacks.
+All colours come from variables in `themes.css`, one block per theme (`html[data-theme="…"]`). Pages use `var(--token)`, and `color-mix()` for tints; don't add hard-coded colours. Radii are `calc(Npx * var(--round))`, borders `var(--bw) solid`, fonts `--font-ui`, `--font-label` and `--font-head` (system fonts only, so nothing is downloaded). Exceptions: badges drawn on screenshots use fixed light colours, and the overlays injected into websites aren't themed.
+
+**How a theme is applied:** `theme.js` runs in `<head>` and sets `data-theme` from a `localStorage` copy (`bugReporterTheme`), because `chrome.storage` answers too late and the page would flash. It then reads `bugReporterSettings.theme`, which is the real setting, and updates the copy. Open pages follow changes through `storage.onChanged`. Unknown or missing values mean Midnight. Settings previews a theme with `BugReporterTheme.show()`; Save stores it.
+
+**To add a theme:** add it to `THEMES` in `theme.js`, then add a block with the same variables in `themes.css`. `test/themes.test.js` checks that the two lists match, that no variable is missing, and that text contrast is at least 4.5:1.
+
+Midnight (the default): `--bg #0f172a`, `--surface #1e293b`, `--border #334155`, `--accent/--primary #4f46e5` (indigo), `--text #f1f5f9`, `--muted #94a3b8`, `--success #10b981`, `--danger #ef4444`, radius 8 px, system font stack. The video chip uses red, the GIF chip and button use violet (`--accent2`, `#7c3aed`).
 
 Note: **popup.js defines its own `showToast`**, which overrides the one from `toast.js` (later script wins) and uses the popup's `#toast-container` and CSS classes.
 
 ### Settings page sections
-Two independent column stacks (`.content` grid of two `.col`s, max-width 1280px, one column under 900px). **Left (AI & writing):** AI Provider (+ per-provider key, Test button, links to key consoles) · Domain Knowledge (product description, tech stack) · Summary (format/prefix, guidelines) · Description (guidelines, extra instructions). **Right (structure & capture):** Ticket Sections (toggle grid + custom tag input) · Output Formatting (Markdown toggle) · Voice Input (language) · Popup UI Fields (Component, Severity, Video Recording) · Capture Behavior (delay 0/1/2/3/5 s) · Video Recording Configuration (webcam on/off, position, size %, quality). Sticky footer: Export, Import, dirty-state indicator, Save. Import fills the form only, so the user must click Save.
+Two independent column stacks (`.content` grid of two `.col`s, max-width 1280px, one column under 900px). **Left (AI & writing):** AI Provider (+ per-provider key, Test button, links to key consoles) · Domain Knowledge (product description, tech stack) · Summary (format/prefix, guidelines) · Description (guidelines, extra instructions). **Right (structure & capture):** Appearance (theme cards) · Ticket Sections (toggle grid + custom tag input) · Output Formatting (Markdown toggle) · Voice Input (language) · Popup UI Fields (Component, Severity, Video Recording) · Capture Behavior (delay 0/1/2/3/5 s) · Video Recording Configuration (webcam on/off, position, size %, quality). Sticky footer: Export, Import, dirty-state indicator, Save. Import fills the form only, so the user must click Save.
 
 ---
 
@@ -272,6 +289,7 @@ Two independent column stacks (`.content` grid of two `.col`s, max-width 1280px,
 
 ```js
 {
+  theme: "midnight" | "paper" | "blueprint" | "terminal" | "poster" | "ember",  // missing = midnight
   voiceLanguage: "en-US",                // BCP-47 speech locale, e.g. "en-IN"; Settings → Voice Input
   aiProvider: "gemini" | "openai" | "anthropic" | "xai",
   geminiApiKey, openaiApiKey, anthropicApiKey, xaiApiKey,   // plain text in local storage

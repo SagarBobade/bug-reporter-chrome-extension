@@ -441,7 +441,7 @@ function buildSplitPrompt({ text, spoken = false, domainContext = "" }) {
   return { systemPrompt, userPrompt };
 }
 
-async function splitIssues({ text, spoken = false }) {
+async function splitIssues({ text, spoken = false, signal }) {
   const { provider, key, settings } = await getCurrentProviderAndKey();
   const { systemPrompt, userPrompt } = buildSplitPrompt({ text, spoken, domainContext: settings.domainContext || "" });
 
@@ -451,6 +451,7 @@ async function splitIssues({ text, spoken = false }) {
     settings,
     systemPrompt,
     userPrompt,
+    signal,
     jsonMode: true
   });
   await recordUsage(result.tokenUsage, { countTicket: false });
@@ -459,7 +460,7 @@ async function splitIssues({ text, spoken = false }) {
 
 const batchControllers = new Map(); // jobId -> AbortController
 
-// ── Cancellable requests (refine description, refine chat) ───────────────────
+// ── Cancellable requests (split, refine description, refine chat) ───────────────────
 // The popup tags each request with a requestId and can stop it with
 // CANCEL_REQUEST, the same way Generate is stopped with CANCEL_GENERATION.
 const requestControllers = new Map(); // requestId -> AbortController
@@ -1015,6 +1016,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  // The ticket was edited by hand, or an earlier version restored, in the popup
+  if (msg.type === "HISTORY_SET_TICKET") {
+    const ticket = String(msg.ticket || "");
+    updateHistoryEntry(msg.id, (e) => {
+      e.ticket = ticket;
+      e.summary = TicketUtils.extractSummary(ticket);
+    }).then((ok) => sendResponse({ ok }));
+    return true;
+  }
+
   if (msg.type === "MILESTONE_SEEN") {
     clearPendingMilestone().then(() => sendResponse({ ok: true }));
     return true;
@@ -1029,9 +1040,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   // ── Batch ──
   if (msg.type === "SPLIT_ISSUES") {
-    splitIssues({ text: String(msg.text || ""), spoken: !!msg.spoken })
+    const req = startCancellable(msg.requestId);
+    splitIssues({ text: String(msg.text || ""), spoken: !!msg.spoken, signal: req.signal })
       .then((issues) => sendResponse({ ok: true, issues }))
-      .catch((err) => sendResponse({ ok: false, error: err.message }));
+      .catch((err) => sendResponse(cancellableError(err)))
+      .finally(req.done);
     return true;
   }
 

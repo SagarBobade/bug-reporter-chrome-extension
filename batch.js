@@ -17,6 +17,9 @@ const $ = (id) => document.getElementById(id);
 
 let batch = null;
 let hasApiKey = true;
+let enabledFields = ["component", "severity"]; // "Popup options" in Settings
+const PAGE_TITLE = document.title;
+const SEVERITIES = ["Critical", "High", "Medium", "Low"];
 const activeJobs = new Set();
 
 // ── Persistence ───────────────────────────────────────────────────────────────
@@ -56,12 +59,17 @@ function newIssue(fields = {}) {
     duplicateOf: null,      // id of the earlier issue this may duplicate
     shots: [],              // indexes into batch.pool
     pageUrl: "",            // empty = the batch's target page
+    component: "",
+    severity: "",           // "" = not set, the AI decides from the text
     status: "pending",      // pending | queued | generating | done | failed | cancelled
     ticket: "",
     error: "",
     truncated: false,
     historyId: null,
     copied: false,
+    keepTicket: false,      // regenerating: the ticket stays until a new one arrives
+    previousTicket: null,   // { ticket, historyId, chat, truncated } for "Restore previous"
+    editDraft: null,        // text being edited by hand; null = not editing
     // Refine with AI (per ticket)
     chat: [],             // [{ role: "user" | "ai", content }]
     refineOpen: false,
@@ -98,9 +106,8 @@ async function init() {
 
   // Requests can't survive a reload of this page — offer a retry instead.
   for (const issue of batch.issues) {
-    // Older saved batches predate refine: fill in its fields.
-    issue.chat = issue.chat || [];
-    issue.refineDraft = issue.refineDraft || "";
+    // Batches saved by an older version lack newer fields: fill them in.
+    Object.assign(issue, { ...newIssue(), ...issue });
     if (issue.refinePending) {
       // A refine was running when the page closed: put the message back.
       const last = issue.chat[issue.chat.length - 1];
@@ -110,20 +117,127 @@ async function init() {
       issue.refineOpen = true;
     }
     if (issue.status === "generating" || issue.status === "queued") {
-      issue.status = "failed";
-      issue.error = "Interrupted because this page was closed or reloaded. Retry to generate it.";
+      settle(issue, "failed", "Interrupted because this page was closed or reloaded.");
     }
   }
 
-  const keyCheck = await chrome.runtime.sendMessage({ type: "CHECK_API_KEY" }).catch(() => null);
-  hasApiKey = !!keyCheck?.ok;
-  $("key-banner").hidden = hasApiKey;
+  await loadSetup();
 
   $("raw-text").value = batch.rawText;
   save(true);
   renderAll();
   showPendingMilestone($("milestone-slot"));
+
+  // A key added (or removed) in the Settings tab takes effect here right away.
+  chrome.storage.onChanged.addListener(async (changes, area) => {
+    if (area !== "local" || !changes.bugReporterSettings) return;
+    const fieldsBefore = enabledFields.join();
+    await loadSetup();
+    updateSplitUI();
+    if (batch.phase !== "review") return;
+    if (enabledFields.join() !== fieldsBefore) renderIssues(); else updateReviewBar();
+  });
 }
+
+async function loadSetup() {
+  const [keyCheck, stored] = await Promise.all([
+    chrome.runtime.sendMessage({ type: "CHECK_API_KEY" }).catch(() => null),
+    chrome.storage.local.get("bugReporterSettings")
+  ]);
+  hasApiKey = !!keyCheck?.ok;
+  $("key-banner").hidden = hasApiKey;
+  enabledFields = stored.bugReporterSettings?.enabledFields || ["component", "severity"];
+}
+
+// ── Steps ─────────────────────────────────────────────────────────────────────
+const PHASES = ["input", "review", "results"];
+
+const isWorking = () => batch.issues.some((i) => i.status === "queued" || i.status === "generating");
+
+// A step opens once it has something to show, and not while the AI is working.
+function canOpen(phase) {
+  if (phase === batch.phase) return true;
+  if (splitRun || isWorking() || activeRefines.size) return false;
+  if (phase === "review") return batch.issues.length > 0;
+  if (phase === "results") return batch.issues.some((i) => i.status !== "pending");
+  return true;
+}
+
+function renderSteps() {
+  PHASES.forEach((name, i) => {
+    const el = $(`step-${name}`);
+    const current = name === batch.phase;
+    el.classList.toggle("active", current);
+    el.classList.toggle("done", i < PHASES.indexOf(batch.phase));
+    el.disabled = !canOpen(name);
+    if (current) el.setAttribute("aria-current", "step"); else el.removeAttribute("aria-current");
+  });
+  const n = batch.issues.length;
+  $("btn-to-review").hidden = !n;
+  $("btn-to-review").disabled = !canOpen("review");
+  $("btn-to-review").textContent = `Back to review (${n} issue${n === 1 ? "" : "s"}) →`;
+}
+
+function setPhase(phase) {
+  stopDictation();
+  stopRefineDictation();
+  if (phase === "results") dismissUndo();
+  batch.phase = phase;
+  save(true);
+  renderAll();
+  // The button that was clicked is gone now; carry on from the new step's heading.
+  document.querySelector(`#section-${phase} h2`)?.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+}
+
+// What's going on, readable from another tab.
+function updateTitle() {
+  const all = batch.issues.filter((i) => i.status !== "pending");
+  const n = (s) => all.filter((i) => i.status === s).length;
+  let prefix = "";
+  if (splitRun) prefix = "Splitting…";
+  else if (batch.phase === "results" && isWorking()) prefix = `(${n("done")}/${all.length}) Generating…`;
+  else if (batch.phase === "results" && n("failed")) prefix = `⚠ ${n("failed")} failed`;
+  else if (batch.phase === "results" && n("done")) prefix = `✓ ${n("done")} ready`;
+  document.title = prefix ? `${prefix} · ${PAGE_TITLE}` : PAGE_TITLE;
+}
+
+// ── Undo ──────────────────────────────────────────────────────────────────────
+// Only the latest removal can be undone: positions would no longer match after
+// another one.
+let undoToast = null;
+function offerUndo(message, undo) {
+  dismissUndo();
+  undoToast = showToast(message, "info", 8000, { label: "Undo", onClick: () => { undoToast = null; undo(); } });
+}
+function dismissUndo() {
+  undoToast?.dismiss();
+  undoToast = null;
+}
+
+// ── Screenshot viewer ─────────────────────────────────────────────────────────
+let viewerIndex = 0;
+function openViewer(index) {
+  showInViewer(index);
+  $("viewer").showModal();
+}
+function showInViewer(index) {
+  const n = batch.pool.length;
+  viewerIndex = (index + n) % n;
+  $("viewer-img").src = batch.pool[viewerIndex];
+  $("viewer-img").alt = `Screenshot ${viewerIndex + 1}`;
+  $("viewer-label").textContent = `Screenshot ${viewerIndex + 1} of ${n}`;
+  $("viewer-prev").hidden = $("viewer-next").hidden = n < 2;
+}
+$("viewer-prev").addEventListener("click", () => showInViewer(viewerIndex - 1));
+$("viewer-next").addEventListener("click", () => showInViewer(viewerIndex + 1));
+$("viewer-close").addEventListener("click", () => $("viewer").close());
+$("viewer").addEventListener("click", (e) => { if (e.target === $("viewer")) $("viewer").close(); }); // backdrop
+$("viewer").addEventListener("keydown", (e) => {
+  if (batch.pool.length < 2 || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+  e.preventDefault();
+  showInViewer(viewerIndex + (e.key === "ArrowRight" ? 1 : -1));
+});
 
 // ── Rendering ─────────────────────────────────────────────────────────────────
 function renderAll() {
@@ -137,14 +251,9 @@ function renderAll() {
   $("review-bar").hidden = p !== "review";
   $("section-results").hidden = p !== "results";
 
-  const order = ["input", "review", "results"];
-  order.forEach((name, i) => {
-    const el = $(`step-${name}`);
-    el.classList.toggle("active", name === p);
-    el.classList.toggle("done", i < order.indexOf(p));
-  });
-
-  $("btn-split-ai").disabled = !hasApiKey;
+  renderSteps();
+  updateSplitUI();
+  updateTitle();
   renderPool();
   if (p === "review") renderIssues();
   if (p === "results") renderResults();
@@ -153,6 +262,7 @@ function renderAll() {
 function renderPool() {
   const pool = $("pool");
   pool.replaceChildren();
+  $("btn-pool-copy-all").hidden = batch.pool.length < 2;
   if (!batch.pool.length) {
     const empty = document.createElement("span");
     empty.className = "pool-empty";
@@ -162,10 +272,17 @@ function renderPool() {
   }
   batch.pool.forEach((src, i) => {
     const item = document.createElement("div");
-    item.className = "pool-item";
+    item.className = "pool-item media-item";
     const img = document.createElement("img");
     img.src = src;
-    img.alt = `Screenshot ${i + 1}`;
+    img.alt = "";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "pool-open";
+    open.title = "Click to enlarge";
+    open.setAttribute("aria-label", `Enlarge screenshot ${i + 1}`);
+    open.appendChild(img);
+    open.addEventListener("click", () => openViewer(i));
     const num = document.createElement("span");
     num.className = "num";
     num.textContent = `#${i + 1}`;
@@ -175,7 +292,11 @@ function renderPool() {
     del.title = `Remove screenshot ${i + 1}`;
     del.setAttribute("aria-label", `Remove screenshot ${i + 1}`);
     del.addEventListener("click", () => removePoolImage(i));
-    item.append(img, num, del);
+    const copy = makeMediaCopyButton(`Copy screenshot ${i + 1}`, async () => {
+      await copyPng(await dataUrlToPngBlob(src));
+      showToast(`Screenshot ${i + 1} copied`, "success");
+    });
+    item.append(open, num, del, copy);
     pool.appendChild(item);
   });
 }
@@ -196,7 +317,7 @@ function buildIssueCard(issue, index) {
   card.className = "issue" + (issue.include ? "" : " excluded");
 
   // Left column: include checkbox + number
-  const head = document.createElement("div");
+  const head = document.createElement("label"); // clicking the number ticks the box
   head.className = "issue-head";
   const include = document.createElement("input");
   include.type = "checkbox";
@@ -206,6 +327,7 @@ function buildIssueCard(issue, index) {
     issue.include = include.checked;
     card.classList.toggle("excluded", !issue.include);
     save();
+    showBlankNote();
     updateReviewBar();
   });
   const num = document.createElement("span");
@@ -226,7 +348,7 @@ function buildIssueCard(issue, index) {
   title.id = titleId;
   title.className = "issue-title";
   title.value = issue.title;
-  title.addEventListener("input", () => { issue.title = title.value; markEdited(issue); save(); updateReviewBar(); });
+  title.addEventListener("input", () => { issue.title = title.value; markEdited(issue); save(); showBlankNote(); updateReviewBar(); });
 
   const detailsId = `details-${issue.id}`;
   const detailsLabel = document.createElement("label");
@@ -237,9 +359,18 @@ function buildIssueCard(issue, index) {
   details.className = "issue-details";
   details.value = issue.details;
   details.placeholder = "What happens, where, and what you expected";
-  details.addEventListener("input", () => { issue.details = details.value; markEdited(issue); save(); updateReviewBar(); });
+  details.addEventListener("input", () => { issue.details = details.value; markEdited(issue); save(); showBlankNote(); updateReviewBar(); });
 
-  body.append(titleLabel, title, detailsLabel, details);
+  const blankNote = document.createElement("p");
+  blankNote.className = "issue-note";
+  blankNote.textContent = "This issue is blank, so no ticket will be made for it. Add a title or details.";
+  function showBlankNote() { blankNote.hidden = !issue.include || !isBlank(issue); }
+  showBlankNote();
+
+  body.append(titleLabel, title, detailsLabel, details, blankNote);
+
+  const context = buildContextFields(issue);
+  if (context) body.appendChild(context);
 
   // Possible duplicate
   const dupOf = issue.duplicateOf && batch.issues.find((x) => x.id === issue.duplicateOf);
@@ -264,14 +395,17 @@ function buildIssueCard(issue, index) {
   if (batch.pool.length) {
     const shotsLabel = document.createElement("label");
     shotsLabel.textContent = "Screenshots";
+    shotsLabel.id = `shots-${issue.id}`;
     const chips = document.createElement("div");
     chips.className = "chips";
+    chips.setAttribute("role", "group");
+    chips.setAttribute("aria-labelledby", shotsLabel.id);
     batch.pool.forEach((src, i) => {
       const chip = document.createElement("button");
       chip.className = "chip";
       chip.type = "button";
       chip.setAttribute("aria-pressed", String(issue.shots.includes(i)));
-      chip.title = `Attach screenshot #${i + 1}`;
+      chip.title = `Attach or detach screenshot #${i + 1}`;
       chip.setAttribute("aria-label", `Attach screenshot ${i + 1} to issue ${index + 1}`);
       const img = document.createElement("img");
       img.src = src;
@@ -286,7 +420,17 @@ function buildIssueCard(issue, index) {
         save();
         updateReviewBar();
       });
-      chips.appendChild(chip);
+      const view = document.createElement("button");
+      view.type = "button";
+      view.className = "chip-view";
+      view.title = "Enlarge";
+      view.setAttribute("aria-label", `Enlarge screenshot ${i + 1}`);
+      view.innerHTML = icons.eye;
+      view.addEventListener("click", () => openViewer(i));
+      const wrap = document.createElement("div");
+      wrap.className = "chip-wrap";
+      wrap.append(chip, view);
+      chips.appendChild(wrap);
     });
     body.append(shotsLabel, chips);
   }
@@ -301,8 +445,32 @@ function buildIssueCard(issue, index) {
   page.id = pageId;
   page.value = issue.pageUrl;
   page.placeholder = batch.target.pageUrl || "https://…";
-  page.addEventListener("input", () => { issue.pageUrl = page.value.trim(); markEdited(issue); save(); });
-  body.append(pageLabel, page);
+  const pageError = document.createElement("p");
+  pageError.className = "field-error";
+  pageError.id = `${pageId}-error`;
+  pageError.setAttribute("role", "alert");
+  page.setAttribute("aria-describedby", pageError.id);
+  const showPageError = (bad) => {
+    page.setAttribute("aria-invalid", String(bad));
+    pageError.hidden = !bad;
+    pageError.textContent = bad ? "Enter a full page address, like https://example.com/page, or leave it empty." : "";
+  };
+  showPageError(TicketUtils.normalizePageUrl(issue.pageUrl) === null);
+  page.addEventListener("input", () => {
+    issue.pageUrl = page.value.trim();
+    if (TicketUtils.normalizePageUrl(issue.pageUrl) !== null) showPageError(false);
+    markEdited(issue);
+    save();
+    updateReviewBar();
+  });
+  page.addEventListener("change", () => {
+    const url = TicketUtils.normalizePageUrl(page.value);
+    showPageError(url === null);
+    if (url === null) return;
+    issue.pageUrl = page.value = url;
+    save();
+  });
+  body.append(pageLabel, page, pageError);
 
   // Actions
   const actions = document.createElement("div");
@@ -318,12 +486,8 @@ function buildIssueCard(issue, index) {
   const remove = document.createElement("button");
   remove.className = "btn btn-ghost btn-sm";
   remove.textContent = "Remove";
-  remove.addEventListener("click", () => {
-    batch.issues = batch.issues.filter((x) => x.id !== issue.id);
-    batch.issues.forEach((x) => { if (x.duplicateOf === issue.id) x.duplicateOf = null; });
-    save();
-    renderIssues();
-  });
+  remove.setAttribute("aria-label", `Remove issue ${index + 1}`);
+  remove.addEventListener("click", () => removeIssue(issue));
   actions.appendChild(remove);
   body.appendChild(actions);
 
@@ -331,13 +495,66 @@ function buildIssueCard(issue, index) {
   return card;
 }
 
+function buildContextFields(issue) {
+  const on = ["component", "severity"].filter((f) => enabledFields.includes(f));
+  if (!on.length) return null;
+  const row = document.createElement("div");
+  row.className = "issue-context" + (on.length === 1 ? " one" : "");
+  for (const name of on) {
+    const label = document.createElement("label");
+    label.htmlFor = `${name}-${issue.id}`;
+    label.textContent = name === "component" ? "Component / Area" : "Severity";
+    const field = document.createElement(name === "component" ? "input" : "select");
+    field.id = label.htmlFor;
+    if (name === "component") {
+      field.type = "text";
+      field.placeholder = "e.g. Checkout";
+    } else {
+      field.append(new Option("Let the AI decide", ""), ...SEVERITIES.map((s) => new Option(s, s)));
+    }
+    field.value = issue[name];
+    field.addEventListener("input", () => { issue[name] = field.value; markEdited(issue); save(); updateReviewBar(); });
+    const cell = document.createElement("div");
+    cell.append(label, field);
+    row.appendChild(cell);
+  }
+  return row;
+}
+
+// Component and severity count only while they're switched on in Settings.
+const issueField = (issue, name) => (enabledFields.includes(name) ? issue[name].trim() : "");
+
+function focusIssue(index) {
+  const titles = document.querySelectorAll(".issue-title");
+  (titles[Math.min(index, titles.length - 1)] || $("btn-add-issue")).focus();
+}
+
+function removeIssue(issue) {
+  const index = batch.issues.indexOf(issue);
+  const duplicates = batch.issues.filter((x) => x.duplicateOf === issue.id);
+  batch.issues = batch.issues.filter((x) => x !== issue);
+  duplicates.forEach((x) => { x.duplicateOf = null; });
+  save();
+  renderIssues();
+  focusIssue(index);
+  offerUndo(`Issue #${index + 1} removed`, () => {
+    batch.issues.splice(index, 0, issue);
+    duplicates.forEach((x) => { x.duplicateOf = issue.id; });
+    save();
+    renderAll();
+    if (batch.phase === "review") focusIssue(index);
+  });
+}
+
 // An edited issue no longer matches its ticket, so the next Generate redoes it.
 function markEdited(issue) {
   if (issue.status !== "pending") issue.status = "pending";
 }
 
+const isBlank = (i) => !i.title.trim() && !i.details.trim();
+
 function selectedIssues() {
-  return batch.issues.filter((i) => i.include && (i.title.trim() || i.details.trim()));
+  return batch.issues.filter((i) => i.include && !isBlank(i));
 }
 
 function updateReviewBar() {
@@ -345,15 +562,18 @@ function updateReviewBar() {
   const todo = sel.filter((i) => i.status !== "done");
   const tokens = TicketUtils.estimateBatchTokens(todo.map((i) => ({ imageCount: i.shots.length })));
   const ready = sel.length - todo.length;
+  const blank = batch.issues.filter((i) => i.include && isBlank(i)).length;
   $("review-summary").textContent = !sel.length
-    ? "Select at least one issue"
+    ? (blank ? "Add a title or details to at least one issue" : "Select at least one issue")
     : `${sel.length} of ${batch.issues.length} issues selected` +
+      (blank ? ` · ${blank} blank, will be skipped` : "") +
       (ready ? ` · ${ready} already generated` : "") +
       (todo.length ? ` · roughly ${tokens.toLocaleString()} tokens` : "");
   $("btn-generate").textContent = !todo.length && sel.length
     ? "View tickets"
     : todo.length === 1 ? "Generate 1 ticket" : `Generate ${todo.length} tickets`;
   $("btn-generate").disabled = !sel.length || (!hasApiKey && todo.length > 0);
+  renderSteps();
 }
 
 function renderResults() {
@@ -376,12 +596,24 @@ function buildResultCard(issue) {
   const card = document.createElement("article");
   card.className = "result";
   card.dataset.id = issue.id;
+  card.tabIndex = -1; // focused by script when its buttons are replaced
+  const editing = issue.status === "done" && issue.editDraft !== null;
+  const refining = activeRefines.has(issue.id);
+  const working = issue.status === "queued" || issue.status === "generating";
+  const addButton = (text, style, onClick) => {
+    const b = document.createElement("button");
+    b.className = `btn ${style} btn-sm`;
+    b.textContent = text;
+    b.addEventListener("click", onClick);
+    head.appendChild(b);
+    return b;
+  };
 
   const head = document.createElement("div");
   head.className = "result-head";
   const title = document.createElement("span");
   title.className = "result-title";
-  title.textContent = `#${issueNumber(issue.id)} ${issue.status === "done" ? TicketUtils.extractSummary(issue.ticket) || issue.title : issue.title}`;
+  title.textContent = `#${issueNumber(issue.id)} ${issue.status === "done" ? TicketUtils.extractSummary(issue.ticket) || issue.title : issue.title || issue.details}`;
   const pill = document.createElement("span");
   pill.className = `pill ${issue.status}`;
   pill.textContent = STATUS_TEXT[issue.status] || issue.status;
@@ -394,33 +626,48 @@ function buildResultCard(issue) {
     head.appendChild(copied);
   }
 
-  if (issue.status === "done") {
-    const copy = document.createElement("button");
-    copy.className = "btn btn-secondary btn-sm";
-    copy.textContent = "Copy";
-    copy.addEventListener("click", () => copyOne(issue));
-    head.appendChild(copy);
-
-  }
-  if (issue.status === "failed" || issue.status === "cancelled" || issue.status === "done") {
-    const retry = document.createElement("button");
-    retry.className = "btn btn-ghost btn-sm";
-    retry.textContent = issue.status === "done" ? "Regenerate" : "Retry";
-    retry.addEventListener("click", () => {
+  if (issue.status === "done" && !editing) {
+    addButton("Copy", "btn-secondary", () => copyOne(issue));
+    addButton("Edit", "btn-ghost", () => startEdit(issue)).disabled = refining;
+    if (issue.previousTicket) {
+      const restore = addButton("Restore previous", "btn-ghost", () => restorePrevious(issue));
+      restore.title = "Swap back to the version before the last change";
+      restore.disabled = refining;
+    }
+    addButton("Regenerate", "btn-ghost", () => {
       // A refine still running would overwrite the regenerated ticket.
       if (activeRefines.has(issue.id)) cancelRefine(issue, { silent: true });
+      issue.keepTicket = true;
       queue([issue]);
     });
-    head.appendChild(retry);
+  }
+  if (issue.status === "failed" || issue.status === "cancelled") {
+    // Its text was edited after an earlier ticket was made; that one still exists.
+    if (issue.ticket) addButton("Use earlier ticket", "btn-ghost", () => {
+      Object.assign(issue, { status: "done", error: "" });
+      save();
+      rerenderResult(issue);
+    });
+    addButton("Retry", "btn-ghost", () => queue([issue]));
   }
   card.appendChild(head);
 
-  if (issue.status === "done") {
+  if (editing) {
+    card.appendChild(buildEditor(issue));
+  } else if (issue.status === "done" || (working && issue.keepTicket && issue.ticket)) {
+    const note = issue.error || (working ? "Writing a new version. This one stays until it's ready." : "");
+    if (note) {
+      const el = document.createElement("p");
+      el.className = issue.error ? "result-error" : "result-note";
+      el.textContent = note;
+      card.appendChild(el);
+    }
     const body = document.createElement("div");
     body.className = "result-body";
     // markdownToHtml escapes all model text before adding its own tags.
     body.innerHTML = TicketUtils.markdownToHtml(issue.ticket);
     card.appendChild(body);
+    if (working) return card;
     if (issue.truncated) {
       const warn = document.createElement("div");
       warn.className = "result-error";
@@ -439,6 +686,90 @@ function buildResultCard(issue) {
 
 function cardEl(issue) {
   return document.querySelector(`.result[data-id="${issue.id}"]`);
+}
+
+// ── Edit, previous version ────────────────────────────────────────────────────
+function rememberTicket(issue) {
+  issue.previousTicket = { ticket: issue.ticket, historyId: issue.historyId, chat: issue.chat.slice(), truncated: issue.truncated };
+}
+
+// Keeps Insights & history showing the text that is on this page.
+function saveTicketToHistory(issue) {
+  if (issue.historyId) chrome.runtime.sendMessage({ type: "HISTORY_SET_TICKET", id: issue.historyId, ticket: issue.ticket }).catch(() => {});
+}
+
+// Swaps the two versions, so restoring can itself be undone.
+function restorePrevious(issue) {
+  const previous = issue.previousTicket;
+  if (!previous) return;
+  rememberTicket(issue);
+  Object.assign(issue, previous, { copied: false, error: "" });
+  saveTicketToHistory(issue);
+  save(true);
+  rerenderResult(issue);
+  cardEl(issue)?.focus({ preventScroll: true });
+  showToast("Previous version restored", "success");
+}
+
+function startEdit(issue) {
+  issue.refineOpen = false;
+  stopRefineDictation();
+  issue.editDraft = issue.ticket;
+  save();
+  rerenderResult(issue);
+  const box = cardEl(issue)?.querySelector(".ticket-editor textarea");
+  box?.focus();
+  box?.setSelectionRange(0, 0);
+}
+
+function buildEditor(issue) {
+  const wrap = document.createElement("div");
+  wrap.className = "ticket-editor";
+  const box = document.createElement("textarea");
+  box.value = issue.editDraft;
+  box.setAttribute("aria-label", `Ticket ${issueNumber(issue.id)} text`);
+  box.addEventListener("input", () => { issue.editDraft = box.value; save(); });
+  const row = document.createElement("div");
+  row.className = "row end";
+  const cancel = document.createElement("button");
+  cancel.className = "btn btn-ghost btn-sm";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", () => {
+    issue.editDraft = null;
+    save();
+    rerenderResult(issue);
+    cardEl(issue)?.focus({ preventScroll: true });
+  });
+  const done = document.createElement("button");
+  done.className = "btn btn-primary btn-sm";
+  done.textContent = "Save changes";
+  done.addEventListener("click", () => {
+    if (!commitEdit(issue)) { showToast("The ticket is empty. Write something or cancel.", "warning"); return; }
+    rerenderResult(issue);
+    cardEl(issue)?.focus({ preventScroll: true });
+  });
+  row.append(cancel, done);
+  wrap.append(box, row);
+  return wrap;
+}
+
+// Returns false when there is nothing to save as a ticket.
+function commitEdit(issue) {
+  const text = (issue.editDraft || "").trim();
+  if (!text) return false;
+  if (text !== issue.ticket.trim()) {
+    rememberTicket(issue);
+    Object.assign(issue, { ticket: text, truncated: false, copied: false, error: "" });
+    saveTicketToHistory(issue);
+  }
+  issue.editDraft = null;
+  save(true);
+  return true;
+}
+
+// Copy all and Export use what's on screen, including edits not saved yet.
+function commitOpenEdits() {
+  batch.issues.forEach((i) => { if (i.status === "done" && i.editDraft !== null) commitEdit(i); });
 }
 
 // ── Refine with AI (per ticket) ───────────────────────────────────────────────
@@ -585,6 +916,9 @@ async function refineTicket(issue) {
     });
     if (run.cancelled || res?.cancelled) return; // stopped — ignore late replies
     if (res?.ok && res.ticket) {
+      rememberTicket(issue);
+      issue.previousTicket.chat = priorHistory;
+      issue.error = "";
       issue.ticket = res.ticket;
       issue.truncated = !!res.truncated;
       issue.copied = false; // the copy on the clipboard is now out of date
@@ -691,11 +1025,14 @@ function updateProgress() {
   const parts = [`${n("done")} of ${all.length} ready`];
   if (n("failed")) parts.push(`${n("failed")} failed`);
   if (n("cancelled")) parts.push(`${n("cancelled")} cancelled`);
-  $("progress").textContent = parts.join(" · ");
+  const text = parts.join(" · ");
+  if ($("progress").textContent !== text) $("progress").textContent = text; // a status region: announce changes once
   $("btn-cancel").hidden = !working;
   $("btn-copy-all").disabled = !n("done");
   $("btn-export-csv").disabled = !n("done");
   $("btn-back-review").disabled = !!working || activeRefines.size > 0;
+  renderSteps();
+  updateTitle();
 }
 
 // ── Pool ──────────────────────────────────────────────────────────────────────
@@ -722,13 +1059,28 @@ async function addPoolImages(files) {
 }
 
 function removePoolImage(index) {
-  batch.pool.splice(index, 1);
+  const [image] = batch.pool.splice(index, 1);
+  const attachedTo = batch.issues.filter((i) => i.shots.includes(index));
   // Keep every issue's attachments pointing at the same images.
   for (const issue of batch.issues) {
     issue.shots = issue.shots.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i));
   }
   save();
   renderAll();
+  const left = document.querySelectorAll("#pool .del");
+  (left[Math.min(index, left.length - 1)] || $("btn-pool-add")).focus();
+
+  const n = attachedTo.length;
+  offerUndo(`Screenshot #${index + 1} removed${n ? `, also from ${n} issue${n === 1 ? "" : "s"}` : ""}`, () => {
+    batch.pool.splice(index, 0, image);
+    for (const issue of batch.issues) {
+      issue.shots = issue.shots.map((i) => (i >= index ? i + 1 : i));
+      if (attachedTo.includes(issue)) issue.shots = [...issue.shots, index].sort((a, b) => a - b);
+    }
+    save();
+    renderAll();
+    document.querySelectorAll("#pool .pool-open")[index]?.focus();
+  });
 }
 
 // ── Splitting ─────────────────────────────────────────────────────────────────
@@ -737,29 +1089,58 @@ async function confirmReplaceIssues() {
   return confirm("Replace the issues you already reviewed with a fresh split of this text?");
 }
 
+let splitRun = null; // { requestId, cancelled } while the AI is splitting
+
+// While splitting, the text is locked (it's already been sent) and the button stops it.
+function updateSplitUI() {
+  const running = !!splitRun;
+  const btn = $("btn-split-ai");
+  btn.textContent = running ? "■ Stop splitting" : "✨ Split with AI";
+  btn.classList.toggle("btn-primary", !running);
+  btn.classList.toggle("btn-danger", running);
+  btn.disabled = !running && !hasApiKey;
+  $("btn-split-lines").disabled = running;
+  $("btn-dictate").disabled = running;
+  $("raw-text").readOnly = running || !!dictation?.isListening;
+  $("split-status").textContent = running ? "Finding the separate issues…" : "";
+  renderSteps();
+  updateTitle();
+}
+
+function cancelSplit() {
+  if (!splitRun) return;
+  splitRun.cancelled = true;
+  chrome.runtime.sendMessage({ type: "CANCEL_REQUEST", requestId: splitRun.requestId }).catch(() => {});
+  splitRun = null;
+  updateSplitUI();
+  showToast("Splitting stopped. Your text is unchanged.", "info");
+}
+
 async function splitWithAI() {
   const text = $("raw-text").value.trim();
   if (!text) { showToast("Paste or type some issues first", "warning"); return; }
   if (!(await confirmReplaceIssues())) return;
-  const btn = $("btn-split-ai");
-  btn.disabled = true;
-  btn.textContent = "Splitting…";
+  const run = { requestId: `split-${Date.now().toString(36)}`, cancelled: false };
+  splitRun = run;
+  updateSplitUI();
   try {
-    const res = await chrome.runtime.sendMessage({ type: "SPLIT_ISSUES", text, spoken: !!batch.rawTextSpoken });
+    const res = await chrome.runtime.sendMessage({ type: "SPLIT_ISSUES", requestId: run.requestId, text, spoken: !!batch.rawTextSpoken });
+    if (run.cancelled || res?.cancelled) return; // stopped: ignore a late reply
     if (!res?.ok) throw new Error(res?.error || "Unknown error");
     const issues = res.issues.map((x) => newIssue(x));
     // duplicateOf comes back as a 1-based position; store the issue id instead.
     res.issues.forEach((x, i) => {
       if (x.duplicateOf) issues[i].duplicateOf = issues[x.duplicateOf - 1]?.id || null;
     });
+    splitRun = null;
     setIssues(issues);
     const dups = issues.filter((i) => i.duplicateOf).length;
     showToast(`Found ${issues.length} issue${issues.length === 1 ? "" : "s"}${dups ? ` (${dups} possible duplicate${dups === 1 ? "" : "s"})` : ""}`, "success");
   } catch (e) {
-    showToast("Split failed: " + e.message, "error", 5000);
+    if (!run.cancelled) showToast("Split failed: " + e.message, "error", 5000);
   } finally {
-    btn.disabled = !hasApiKey;
-    btn.textContent = "✨ Split with AI";
+    if (splitRun === run) splitRun = null;
+    updateSplitUI();
   }
 }
 
@@ -776,22 +1157,39 @@ async function splitByLine() {
 }
 
 function setIssues(issues) {
+  dismissUndo();
   batch.issues = issues;
-  batch.phase = "review";
-  save(true);
-  renderAll();
+  setPhase("review");
 }
 
 function mergeInto(issue, target) {
   if (!target || target === issue) return;
+  const index = batch.issues.indexOf(issue);
+  const { details, shots, component, severity, status } = target;
+  const duplicates = batch.issues.filter((x) => x.duplicateOf === issue.id);
+
   target.details = [target.details || target.title, `${issue.title}${issue.details ? "\n" + issue.details : ""}`]
     .filter(Boolean).join("\n\n");
   target.shots = [...new Set([...target.shots, ...issue.shots])].sort((a, b) => a - b);
+  target.component = target.component || issue.component;
+  // Two reports of one bug: keep the more serious rating.
+  target.severity = SEVERITIES.find((s) => s === target.severity || s === issue.severity) || "";
+  markEdited(target); // its ticket, if any, doesn't cover the added text
   batch.issues = batch.issues.filter((x) => x.id !== issue.id);
-  batch.issues.forEach((x) => { if (x.duplicateOf === issue.id) x.duplicateOf = target.id; });
+  duplicates.forEach((x) => { x.duplicateOf = x === target ? null : target.id; });
+  const merged = target.details;
   save();
   renderIssues();
-  showToast(`Merged into #${issueNumber(target.id)}`, "success");
+  focusIssue(batch.issues.indexOf(target));
+  offerUndo(`Merged into #${issueNumber(target.id)}`, () => {
+    // Text typed into the merged issue since then is kept.
+    if (target.details === merged) Object.assign(target, { details, shots, component, severity, status });
+    batch.issues.splice(index, 0, issue);
+    duplicates.forEach((x) => { x.duplicateOf = issue.id; });
+    save();
+    renderAll();
+    if (batch.phase === "review") focusIssue(index);
+  });
 }
 
 // ── Generation ────────────────────────────────────────────────────────────────
@@ -803,14 +1201,28 @@ async function ensureEnvironment() {
 }
 
 function queue(issues) {
-  for (const issue of issues) {
-    issue.status = "queued";
-    issue.error = "";
+  for (const issue of issues) Object.assign(issue, { status: "queued", error: "", editDraft: null });
+  if (batch.phase !== "results") {
+    setPhase("results");
+  } else {
+    save(true);
+    issues.forEach(rerenderResult);
+    cardEl(issues[0])?.focus({ preventScroll: true });
   }
-  batch.phase = "results";
-  save(true);
-  renderAll();
   pump();
+}
+
+// Ends a run that produced no ticket. A regenerated ticket falls back to the
+// version it already had.
+function settle(issue, status, error = "") {
+  if (issue.keepTicket && issue.ticket) {
+    issue.status = "done";
+    issue.error = status === "failed" ? `Couldn't regenerate: ${error} Your earlier ticket is unchanged.` : "";
+  } else {
+    issue.status = status;
+    issue.error = error;
+  }
+  issue.keepTicket = false;
 }
 
 function pump() {
@@ -833,7 +1245,9 @@ async function runIssue(issue) {
     const env = await ensureEnvironment();
     const shots = issue.shots.map((i) => batch.pool[i]).filter(Boolean);
     const ownPage = issue.pageUrl && issue.pageUrl !== batch.target.pageUrl;
-    const note = TicketUtils.issueToNote(issue);
+    const component = issueField(issue, "component");
+    const severity = issueField(issue, "severity");
+    const note = TicketUtils.issueToNote({ ...issue, component, severity });
     const res = await chrome.runtime.sendMessage({
       type: "GENERATE_BATCH_TICKET",
       jobId,
@@ -848,21 +1262,24 @@ async function runIssue(issue) {
       },
       history: {
         note,
+        component,
+        severity,
         screenshotCount: shots.length,
         thumbnail: await makeThumbnail(shots[0])
       }
     });
     if (issue.jobId !== jobId) return; // cancelled and re-queued meanwhile
     if (res?.ok) {
-      Object.assign(issue, { status: "done", ticket: res.ticket, truncated: !!res.truncated, historyId: res.historyId || null, copied: false, error: "", chat: [], refinePending: null });
+      if (issue.ticket) rememberTicket(issue);
+      Object.assign(issue, { status: "done", keepTicket: false, ticket: res.ticket, truncated: !!res.truncated, historyId: res.historyId || null, copied: false, error: "", chat: [], refinePending: null });
       if (res.milestone) showPendingMilestone($("milestone-slot"));
     } else if (res?.cancelled) {
-      Object.assign(issue, { status: "cancelled", error: "" });
+      settle(issue, "cancelled");
     } else {
-      Object.assign(issue, { status: "failed", error: res?.error || "No response from the extension. Try again." });
+      settle(issue, "failed", res?.error || "No response from the extension. Try again.");
     }
   } catch (e) {
-    if (issue.jobId === jobId) Object.assign(issue, { status: "failed", error: e.message });
+    if (issue.jobId === jobId) settle(issue, "failed", e.message);
   } finally {
     activeJobs.delete(jobId);
     save();
@@ -873,7 +1290,7 @@ async function runIssue(issue) {
 
 function cancelRemaining() {
   for (const issue of batch.issues) {
-    if (issue.status === "queued") issue.status = "cancelled";
+    if (issue.status === "queued") settle(issue, "cancelled");
   }
   chrome.runtime.sendMessage({ type: "CANCEL_BATCH" }).catch(() => {});
   save(true);
@@ -899,6 +1316,7 @@ async function copyOne(issue) {
 }
 
 async function copyAll() {
+  commitOpenEdits();
   const done = batch.issues.filter((i) => i.status === "done");
   if (!done.length) return;
   const text = TicketUtils.joinTickets(done.map((i) => i.ticket));
@@ -909,17 +1327,22 @@ async function copyAll() {
 }
 
 function exportCsv() {
+  commitOpenEdits();
   const done = batch.issues.filter((i) => i.status === "done");
   if (!done.length) return;
   const rows = done.map((i) => ({
     summary: TicketUtils.extractSummary(i.ticket) || i.title,
     description: i.ticket,
-    pageUrl: i.pageUrl || batch.target.pageUrl
+    pageUrl: i.pageUrl || batch.target.pageUrl,
+    component: issueField(i, "component"),
+    severity: issueField(i, "severity")
   }));
   const csv = TicketUtils.toCsv(rows, [
     { key: "summary", header: "Summary" },
     { key: "description", header: "Description" },
-    { key: "pageUrl", header: "Page URL" }
+    { key: "pageUrl", header: "Page URL" },
+    { key: "component", header: "Component" },
+    { key: "severity", header: "Severity" }
   ]);
   downloadCsv(`bug-batch-${new Date().toISOString().slice(0, 10)}.csv`, csv);
   markCopied(done);
@@ -931,14 +1354,14 @@ async function startNewBatch() {
       !confirm("Some tickets haven't been copied or exported. They're still in Insights & history. Start a new batch?")) {
     return;
   }
+  dismissUndo();
   if (activeJobs.size) cancelRemaining();
   cancelAllRefines();
   stopRefineDictation();
   const r = await chrome.storage.local.get([LAUNCH_KEY, SESSION_KEY]);
   batch = newBatch(r[LAUNCH_KEY], r[SESSION_KEY]?.screenshots || []);
   $("raw-text").value = "";
-  save(true);
-  renderAll();
+  setPhase("input");
 }
 
 // ── Dictation ─────────────────────────────────────────────────────────────────
@@ -970,7 +1393,7 @@ async function getDictation() {
 function setDictatingUI(on) {
   const ta = $("raw-text");
   const btn = $("btn-dictate");
-  ta.readOnly = on;
+  ta.readOnly = on || !!splitRun;
   ta.classList.toggle("dictating", on);
   btn.setAttribute("aria-pressed", String(on));
   btn.textContent = on ? "■ Stop" : "🎙 Dictate";
@@ -1008,9 +1431,11 @@ $("raw-text").addEventListener("input", (e) => {
   save();
 });
 $("btn-dictate").addEventListener("click", toggleDictation);
-$("btn-split-ai").addEventListener("click", () => { stopDictation(); splitWithAI(); });
+$("btn-split-ai").addEventListener("click", () => { stopDictation(); if (splitRun) cancelSplit(); else splitWithAI(); });
 $("btn-split-lines").addEventListener("click", () => { stopDictation(); splitByLine(); });
-$("btn-back-input").addEventListener("click", () => { batch.phase = "input"; save(); renderAll(); });
+$("btn-back-input").addEventListener("click", () => setPhase("input"));
+$("btn-to-review").addEventListener("click", () => setPhase("review"));
+PHASES.forEach((name) => $(`step-${name}`).addEventListener("click", () => { if (name !== batch.phase && canOpen(name)) setPhase(name); }));
 $("btn-add-issue").addEventListener("click", () => {
   if (batch.issues.length >= TicketUtils.MAX_BATCH_ISSUES) {
     showToast(`Up to ${TicketUtils.MAX_BATCH_ISSUES} issues per batch`, "warning");
@@ -1024,15 +1449,30 @@ $("btn-add-issue").addEventListener("click", () => {
 $("btn-generate").addEventListener("click", () => {
   const sel = selectedIssues();
   if (!sel.length) return;
+  const badUrl = sel.find((i) => TicketUtils.normalizePageUrl(i.pageUrl) === null);
+  if (badUrl) {
+    const field = $(`page-${badUrl.id}`);
+    field.dispatchEvent(new Event("change")); // shows the message under the field
+    field.scrollIntoView({ block: "center" });
+    field.focus({ preventScroll: true });
+    showToast(`The page address of issue #${issueNumber(badUrl.id)} isn't valid`, "error", 5000);
+    return;
+  }
+  sel.forEach((i) => { i.pageUrl = TicketUtils.normalizePageUrl(i.pageUrl); });
   // Deselected issues drop out of the results; finished ones aren't paid for twice.
   for (const issue of batch.issues) if (!sel.includes(issue)) issue.status = "pending";
   queue(sel.filter((i) => i.status !== "done"));
 });
-$("btn-back-review").addEventListener("click", () => { stopRefineDictation(); batch.phase = "review"; save(); renderAll(); });
+$("btn-back-review").addEventListener("click", () => setPhase("review"));
 $("btn-cancel").addEventListener("click", cancelRemaining);
 $("btn-copy-all").addEventListener("click", copyAll);
 $("btn-export-csv").addEventListener("click", exportCsv);
 $("btn-new-batch").addEventListener("click", startNewBatch);
+$("btn-pool-copy-all").innerHTML = `${icons.copy}<span>Copy all</span>`;
+$("btn-pool-copy-all").addEventListener("click", () => runCopy($("btn-pool-copy-all"), async () => {
+  await copyPng(await createCompositeImage(batch.pool));
+  showToast(`${batch.pool.length} screenshots copied as one image`, "success");
+}));
 $("btn-pool-add").addEventListener("click", () => $("pool-upload").click());
 $("pool-upload").addEventListener("change", (e) => {
   const files = Array.from(e.target.files || []);

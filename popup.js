@@ -5,6 +5,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // Replace emoji with SVG icons throughout the UI
   const iconReplacements = {
     '🪲': icons.alert,          // Bug icon in logo
+    '🖼️': icons.image,           // Upload image
+    '🎞️': icons.film,            // GIF recording
     '📸': icons.camera,          // Camera icon
     '✏️': icons.pencil,          // Pencil/edit icon
     '🎬': icons.video,           // Video icon
@@ -68,7 +70,7 @@ document.addEventListener('DOMContentLoaded', () => {
 // "TICKET GENERATOR" shrinks (font size and letter spacing together, 0.5px steps)
 // until it fits the space the badge and header buttons leave. Below the minimum
 // size the CSS ellipsis takes over. Re-fits when the header resizes or the badge
-// text changes ("sign in" ↔ "connected").
+// text changes ("add key" ↔ "connected").
 const SUBTITLE_MAX_PX = 10;
 const SUBTITLE_MIN_PX = 7;
 const SUBTITLE_SPACING_PX = 0.5; // letter-spacing at full size
@@ -111,6 +113,9 @@ const state = {
   pageUrl: "",
   pageTitle: "",
   isAuthenticated: false,
+  keyMissing: false, // Set once the background confirms there's no API key
+  isLoading: false, // A ticket is being generated
+  previousTicket: null, // { ticket, historyId, chatHistory } replaced by a redo or refine
   recognition: null,
   isListening: false,
   hasRestoredResult: false,
@@ -169,18 +174,11 @@ const chatInput        = $("chat-input");
 const btnImprove       = $("btn-improve");
 const videoSection     = $("video-section");
 const btnRecord        = $("btn-record");
-const videoPreview     = $("video-preview");
-const btnDeleteVideo   = $("btn-delete-video");
-const btnDownloadVideo = $("btn-download-video");
-const videoInfoText    = $("video-info-text");
 const resultVideo      = $("result-video");
 const resultVideoPlayer = $("result-video-player");
 const btnResultDownloadVideo = $("btn-result-download-video");
 const btnResultDeleteVideo = $("btn-result-delete-video");
 const btnGif           = $("btn-gif");
-const gifPreview       = $("gif-preview");
-const btnDeleteGif     = $("btn-delete-gif");
-const btnDownloadGif   = $("btn-download-gif");
 const infoVideo        = $("info-video");
 const infoGif          = $("info-gif");
 
@@ -452,7 +450,6 @@ document.querySelectorAll("[data-tooltip]").forEach((el) => {
   el.addEventListener("mouseenter", () => showFloatingTooltip(el));
   el.addEventListener("mouseleave", () => floatingTooltip.classList.remove("visible"));
 });
-const gifInfoText      = $("gif-info-text");
 const resultGif        = $("result-gif");
 const resultGifPlayer  = $("result-gif-player");
 const btnResultDownloadGif = $("btn-result-download-gif");
@@ -632,7 +629,7 @@ async function showTokenUsage(tokenUsage) {
   const stats = await getUsageStats();
   if (stats.ticketCount > 0) {
     rows.push(
-      `<div class="token-usage-row"><span class="stat-chip">Session: ${formatCompact(stats.totalTokens)} / ${stats.ticketCount} ticket${stats.ticketCount === 1 ? "" : "s"}</span></div>`
+      `<div class="token-usage-row"><span class="stat-chip">All time: ${formatCompact(stats.totalTokens)} / ${stats.ticketCount} ticket${stats.ticketCount === 1 ? "" : "s"}</span></div>`
     );
   }
 
@@ -654,6 +651,7 @@ function saveSession(includeResult = false, noteOverride = null) {
   const resultVisible = resultPanel.classList.contains("visible") || state.hasRestoredResult;
   if ((includeResult || resultVisible) && resultTextarea.value) {
     data.generatedTicket = resultTextarea.value;
+    data.previousTicket = state.previousTicket;
     data.showingResult = true;
     data.chatHistory = state.chatHistory;
     data.historyId = state.historyId;
@@ -667,6 +665,7 @@ function saveResult() {
   chrome.storage.local.get(STORAGE_KEY, (result) => {
     const s = result[STORAGE_KEY] || {};
     s.generatedTicket = resultTextarea.value;
+    s.previousTicket = state.previousTicket;
     s.showingResult = true;
     s.screenshots = state.screenshots; // Ensure screenshots are saved with result
     s.chatHistory = state.chatHistory; // Save chat history with ticket
@@ -697,7 +696,8 @@ async function restoreSession() {
 
         // Restore generated result if exists
         if (s.showingResult && s.generatedTicket) {
-          resultTextarea.value = TicketUtils.stripEmbeddedImages(s.generatedTicket);
+          state.previousTicket = s.previousTicket || null;
+          setTicketText(TicketUtils.stripEmbeddedImages(s.generatedTicket));
           state.historyId = s.historyId || null;
           // We'll show the result panel after init completes
           state.hasRestoredResult = true;
@@ -776,18 +776,21 @@ async function checkGenerationStatus() {
         loadingText.textContent = "Still generating ticket…";
         // Start polling for completion
         startGenerationPolling();
-      } else if (genState.ticket && !state.hasRestoredResult) {
-        // Generation completed while popup was closed - show result
-        resultTextarea.value = genState.ticket;
+      } else if (genState.ticket) {
+        // Generation completed while popup was closed - show result. A ticket that
+        // was already there (this was a redo) stays available to restore.
+        rememberTicket(genState.ticket);
+        setTicketText(genState.ticket);
         state.historyId = genState.historyId || null;
         state.hasRestoredResult = true;
         state.chatHistory = [];
+        renderChatHistory();
         saveResult(); // persist it, or the next open won't find it once the state is cleared
         if (genState.tokenUsage) showTokenUsage(genState.tokenUsage);
         // Clear the generation state since we've consumed the result
         chrome.runtime.sendMessage({ type: "CLEAR_GENERATION_STATE" });
         announceTicket(genState.truncated, "Ticket generated while popup was closed!");
-      } else if (genState.error && !state.hasRestoredResult) {
+      } else if (genState.error) {
         // Generation failed while popup was closed
         showError("Generation failed: " + genState.error);
         chrome.runtime.sendMessage({ type: "CLEAR_GENERATION_STATE" });
@@ -821,8 +824,7 @@ function startGenerationPolling() {
 
         if (genState?.ticket) {
           setLoading(false);
-          state.historyId = genState.historyId || null;
-          showResult(genState.ticket);
+          showResult(genState.ticket, genState.historyId);
           if (genState.tokenUsage) showTokenUsage(genState.tokenUsage);
           announceTicket(genState.truncated, "Ticket generated!");
           chrome.runtime.sendMessage({ type: "CLEAR_GENERATION_STATE" });
@@ -848,8 +850,7 @@ chrome.runtime.onMessage.addListener((msg) => {
     }
     setLoading(false);
     if (msg.ticket) {
-      state.historyId = msg.historyId || null;
-      showResult(msg.ticket);
+      showResult(msg.ticket, msg.historyId);
       if (msg.tokenUsage) showTokenUsage(msg.tokenUsage);
       announceTicket(msg.truncated, "Ticket generated!");
     } else if (msg.cancelled) {
@@ -950,12 +951,14 @@ async function init() {
       state.isAuthenticated = true;
       authBadge.textContent = "⬤ connected";
       authBadge.classList.add("connected");
+    } else if (res) {
+      state.keyMissing = true;
+      $("key-banner").hidden = false;
     }
   });
+  $("btn-add-key").addEventListener("click", openSettings);
 
-  $("btn-settings").addEventListener("click", () => {
-    chrome.tabs.create({ url: chrome.runtime.getURL("settings.html") });
-  });
+  $("btn-settings").addEventListener("click", openSettings);
 
   $("btn-insights").addEventListener("click", () => {
     chrome.tabs.create({ url: chrome.runtime.getURL("history.html") });
@@ -1017,7 +1020,7 @@ async function init() {
 
   // ── After first render ──
   // A ticket that finished while the popup was closed, or one still generating
-  checkGenerationStatus().then(() => {
+  const generationCheck = checkGenerationStatus().then(() => {
     if (state.hasRestoredResult && !resultPanel.classList.contains("visible")) {
       showRestoredResult();
     }
@@ -1030,6 +1033,9 @@ async function init() {
   const mediaChecks = [checkGifRecording()];
   if (state.videoRecordingEnabled) mediaChecks.push(checkVideoRecording());
   Promise.all(mediaChecks).then(syncResultMedia);
+
+  // First run: once everything above shows there's no report in progress
+  Promise.all([generationCheck, ...mediaChecks]).then(maybeStartTour);
 }
 
 // ── Check Mic State (for restoring UI on popup reopen) ───────────────────────
@@ -1231,12 +1237,82 @@ function stopMicTimer() {
 }
 
 // ── Screenshot grid ───────────────────────────────────────────────────────────
+// Everything captured for this report: screenshots plus the GIF and video.
+function mediaCount() {
+  return state.screenshots.length + (state.gifBlobUrl ? 1 : 0) + (state.videoBlobUrl ? 1 : 0);
+}
+
+// A GIF or video as a tile in the same grid as the screenshots: click to view,
+// ✕ top right, and Download in place of Edit, since recordings aren't sent to the
+// AI and have to be attached by hand. No copy button: Chrome's clipboard can't
+// hold GIF or video files.
+function buildRecordingTile(kind) {
+  const isGif = kind === "gif";
+  const name = isGif ? "GIF" : "video";
+  const tile = document.createElement("div");
+  tile.className = "screenshot-thumb";
+  tile.dataset.kind = kind;
+  tile.title = `Click to view the ${name}. Download it to attach it to your ticket.`;
+  tile.addEventListener("click", isGif ? viewGif : viewVideo);
+  makeTileFocusable(tile, isGif ? "GIF recording" : "Video recording");
+
+  const media = document.createElement(isGif ? "img" : "video");
+  if (isGif) {
+    media.alt = "GIF recording";
+  } else {
+    media.muted = true;
+    media.playsInline = true;
+    media.preload = "auto"; // so the first frame shows as the thumbnail
+  }
+  media.src = isGif ? state.gifBlobUrl : state.videoBlobUrl;
+  tile.appendChild(media);
+
+  if (!isGif) {
+    const play = document.createElement("span");
+    play.className = "thumb-play";
+    play.setAttribute("aria-hidden", "true");
+    play.innerHTML = icons.play;
+    tile.appendChild(play);
+  }
+
+  const badge = document.createElement("span");
+  badge.className = "thumb-num rec-badge";
+  badge.textContent = isGif ? "GIF" : "VIDEO";
+
+  const button = (className, label, onClick) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = className;
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.addEventListener("click", (e) => { e.stopPropagation(); onClick(); });
+    return b;
+  };
+  const download = button("thumb-download", `Download ${name}`, isGif ? downloadGif : downloadVideo);
+  download.innerHTML = icons.download;
+  const del = button("thumb-del", `Remove ${name}`, isGif ? confirmDeleteGif : confirmDeleteVideo);
+  del.textContent = "✕";
+
+  tile.append(badge, download, del);
+  return tile;
+}
+
+// Opens a tile's preview from the keyboard (its buttons keep their own keys).
+function makeTileFocusable(tile, label) {
+  tile.tabIndex = 0;
+  tile.setAttribute("role", "group");
+  tile.setAttribute("aria-label", `${label}. Press Enter to view.`);
+  tile.addEventListener("keydown", (e) => {
+    if (e.target === tile && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); tile.click(); }
+  });
+}
+
 function renderGrid() {
   screenshotGrid.innerHTML = "";
 
   state.screenshots.forEach((src, i) => {
     const thumb = document.createElement("div");
-    thumb.className = "screenshot-thumb";
+    thumb.className = "screenshot-thumb media-item";
     thumb.title = "Click to preview";
 
     // Safe DOM creation (no innerHTML with user data)
@@ -1279,19 +1355,26 @@ function renderGrid() {
 
     // Click thumbnail to preview
     thumb.addEventListener("click", () => showPreview(i));
+    makeTileFocusable(thumb, `Screenshot ${i + 1}`);
 
     thumb.appendChild(img);
     thumb.appendChild(numSpan);
     thumb.appendChild(editBtn);
     thumb.appendChild(delBtn);
+    thumb.appendChild(makeMediaCopyButton(`Copy screenshot ${i + 1}`, () => copyScreenshot(src, i + 1)));
     screenshotGrid.appendChild(thumb);
   });
 
-  // No screenshots → hide the whole section (heading + empty placeholders)
-  $("screenshots-section").style.display = state.screenshots.length > 0 ? "block" : "none";
-  shotCount.style.display = state.screenshots.length > 0 ? "inline-flex" : "none";
-  shotCount.textContent = state.screenshots.length;
-  btnClearAll.style.display = state.screenshots.length > 1 ? "inline-block" : "none";
+  if (state.gifBlobUrl) screenshotGrid.appendChild(buildRecordingTile("gif"));
+  if (state.videoBlobUrl) screenshotGrid.appendChild(buildRecordingTile("video"));
+
+  // Nothing captured → hide the whole section, heading included
+  const total = mediaCount();
+  $("screenshots-section").style.display = total > 0 ? "block" : "none";
+  shotCount.style.display = total > 0 ? "inline-flex" : "none";
+  shotCount.textContent = total;
+  btnClearAll.style.display = total > 1 ? "inline-block" : "none";
+  updateCopyAllButtons();
   updateSteps();
 }
 
@@ -1354,14 +1437,16 @@ function removeScreenshot(index) {
 
 // ── Steps ─────────────────────────────────────────────────────────────────────
 function updateSteps() {
-  const s1 = $("step-1"), s2 = $("step-2"), s3 = $("step-3");
-  [s1, s2, s3].forEach(s => { s.className = "step"; });
-  if (state.screenshots.length === 0) {
-    s1.classList.add("active");
-  } else if (!noteInput.value.trim()) {
-    s1.classList.add("done"); s2.classList.add("active");
-  } else {
-    s1.classList.add("done"); s2.classList.add("done"); s3.classList.add("active");
+  // Media and text are each enough on their own, so a text-only report goes
+  // straight to Generate instead of waiting on "Capture".
+  const hasMedia = mediaCount() > 0;
+  const hasNote = !!noteInput.value.trim();
+  const current = hasNote ? 3 : hasMedia ? 2 : 1;
+  const done = { 1: hasMedia, 2: hasNote, 3: false };
+  for (const n of [1, 2, 3]) {
+    const el = $(`step-${n}`);
+    el.className = "step" + (done[n] ? " done" : n === current ? " active" : "");
+    if (n === current) el.setAttribute("aria-current", "step"); else el.removeAttribute("aria-current");
   }
 }
 
@@ -1586,10 +1671,9 @@ async function checkVideoRecording() {
         state.videoBlobUrl = URL.createObjectURL(blob);
         state.videoExtension = data.videoExtension || 'webm';
 
-        // Show video preview (video is NOT sent to AI - only for download)
-        videoPreview.style.display = "block";
+        // Show it in the media grid (video is NOT sent to AI - only for download)
         btnRecord.style.display = "none";
-        videoInfoText.textContent = "🎬 Video recorded (view or download to attach)";
+        renderGrid();
 
         // Add transcript to notes if available and not already added
         if (data.transcript && data.transcript.trim() && !data.transcriptAdded) {
@@ -1626,18 +1710,13 @@ async function checkVideoRecording() {
 }
 
 // View video in the preview modal — no download needed to check the recording
-$("btn-view-video").addEventListener("click", () => {
+function viewVideo() {
   if (!state.videoBlobUrl) {
     showToast("No video available to view", "error");
     return;
   }
   showMediaPreview(state.videoBlobUrl, "Video recording", "video");
-});
-
-// Download video
-btnDownloadVideo.addEventListener("click", () => {
-  downloadVideo();
-});
+}
 
 // Download video from result panel
 btnResultDownloadVideo.addEventListener("click", () => {
@@ -1687,8 +1766,8 @@ function deleteVideo() {
   saveSession();
 
   // Reset capture panel UI
-  videoPreview.style.display = "none";
   btnRecord.style.display = "block";
+  renderGrid();
 
   // Update result panel if it's visible
   if (resultVideo) {
@@ -1743,10 +1822,9 @@ async function checkGifRecording() {
         if (state.gifBlobUrl) URL.revokeObjectURL(state.gifBlobUrl);
         state.gifBlobUrl = URL.createObjectURL(blob);
 
-        // Show GIF preview (GIF is NOT sent to AI - only for download)
-        gifPreview.style.display = "block";
+        // Show it in the media grid (GIF is NOT sent to AI - only for download)
         btnGif.style.display = "none";
-        gifInfoText.textContent = "🎞️ GIF recorded (view or download to attach)";
+        renderGrid();
 
         // Announce once per recording, not on every popup open.
         if (!data.announced) {
@@ -1811,13 +1889,7 @@ function viewGif() {
   showMediaPreview(state.gifBlobUrl, "GIF recording");
 }
 
-$("btn-view-gif").addEventListener("click", viewGif);
 resultGifPlayer.addEventListener("click", viewGif);
-
-// Download GIF
-btnDownloadGif.addEventListener("click", () => {
-  downloadGif();
-});
 
 // Download GIF from result panel
 btnResultDownloadGif.addEventListener("click", () => {
@@ -1853,7 +1925,7 @@ function downloadGif() {
 }
 
 // Shared function to delete GIF
-function deleteGif() {
+function deleteGif({ silent = false } = {}) {
   if (state.gifBlobUrl) {
     URL.revokeObjectURL(state.gifBlobUrl);
     state.gifBlobUrl = null;
@@ -1861,8 +1933,8 @@ function deleteGif() {
 
   chrome.storage.local.remove(GIF_RECORDING_KEY);
 
-  gifPreview.style.display = "none";
   btnGif.style.display = "block";
+  renderGrid();
 
   if (resultGif) {
     resultGif.style.display = "none";
@@ -1872,11 +1944,11 @@ function deleteGif() {
   // Update session storage
   saveSession();
 
-  showToast("GIF removed", "info");
+  if (!silent) showToast("GIF removed", "info");
 }
 
 // Delete video
-btnDeleteVideo.addEventListener("click", async () => {
+async function confirmDeleteVideo() {
   const confirmed = await showConfirmDialog(
     "Delete Video?",
     "Remove the recorded video?",
@@ -1885,10 +1957,10 @@ btnDeleteVideo.addEventListener("click", async () => {
   if (!confirmed) return;
 
   deleteVideo();
-});
+}
 
 // Delete GIF
-btnDeleteGif.addEventListener("click", async () => {
+async function confirmDeleteGif() {
   const confirmed = await showConfirmDialog(
     "Delete GIF?",
     "Remove the recorded GIF?",
@@ -1897,29 +1969,35 @@ btnDeleteGif.addEventListener("click", async () => {
   if (!confirmed) return;
 
   deleteGif();
-});
+}
 
-// ── Clear all screenshots ──────────────────────────────────────────────────
+// ── Clear all media ─────────────────────────────────────────────────────────
 btnClearAll.addEventListener("click", async () => {
-  const count = state.screenshots.length;
+  const count = mediaCount();
   if (count === 0) return;
 
-  const confirmed = await showConfirmDialog(
-    "Clear All Screenshots?",
-    `Remove all ${count} screenshots? This cannot be undone.`,
-    "Clear All"
-  );
+  const shots = state.screenshots.length;
+  const parts = [
+    shots ? `${shots} screenshot${shots === 1 ? "" : "s"}` : "",
+    state.gifBlobUrl ? "the GIF" : "",
+    state.videoBlobUrl ? "the video" : ""
+  ].filter(Boolean);
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
+  const confirmed = await showConfirmDialog("Clear All Media?", `Remove ${list}? This cannot be undone.`, "Clear All");
   if (!confirmed) return;
 
   state.screenshots = [];
+  if (state.gifBlobUrl) deleteGif({ silent: true });
+  if (state.videoBlobUrl) deleteVideo();
   saveSession();
   renderGrid();
   updateGenerateBtn();
-  showToast(`${count} screenshots cleared`, "info");
+  showToast(`${count} items cleared`, "info");
 });
 
 // ── Generate ──────────────────────────────────────────────────────────────────
 function updateGenerateBtn() {
+  if (state.isLoading) return; // setLoading owns the button until it's done
   const hasScreenshots = state.screenshots.length > 0;
   const hasNotes = noteInput.value.trim().length > 0;
   const canGenerate = hasScreenshots || hasNotes; // Allow either screenshots OR notes
@@ -1954,6 +2032,10 @@ btnGenerate.addEventListener("click", async (event) => {
   const hasNotes = noteInput.value.trim().length > 0;
 
   if (!hasScreenshots && !hasNotes) return;
+  if (state.keyMissing) {
+    showError("Add an AI key first. BugReporter uses it to write your tickets.", { settings: true });
+    return;
+  }
 
   // A bulleted list of several problems would be merged into one ticket here.
   // Offer the batch flow — but only on a real click, not on Regenerate, where
@@ -1966,6 +2048,7 @@ btnGenerate.addEventListener("click", async (event) => {
       "Open as batch",
       "One ticket"
     );
+    if (asBatch === null) return; // dismissed with Esc
     if (asBatch) {
       await openBatch(noteInput.value.trim());
       return;
@@ -2019,7 +2102,7 @@ btnGenerate.addEventListener("click", async (event) => {
       showToast("Ticket generated successfully!", "success");
     } else {
       setLoading(false);
-      showError("Couldn't start generation: " + (res?.error || "check your API key in Settings ⚙️"));
+      showError("Couldn't start generation: " + (res?.error || "check your API key in Settings"));
     }
   } catch (e) {
     setLoading(false);
@@ -2027,9 +2110,72 @@ btnGenerate.addEventListener("click", async (event) => {
   }
 });
 
+// ── Ticket text ───────────────────────────────────────────────────────────────
+// The textarea holds the Markdown; the view shows it formatted. Always change
+// the ticket through setTicketText so both stay in step.
+const ticketView = $("ticket-view");
+const btnEditTicket = $("btn-edit-ticket");
+const btnRestore = $("btn-restore");
+
+function setTicketText(text) {
+  resultTextarea.value = text;
+  setEditingTicket(false);
+}
+
+function setEditingTicket(on) {
+  resultTextarea.hidden = !on;
+  ticketView.hidden = on;
+  if (!on) ticketView.innerHTML = TicketUtils.markdownToHtml(resultTextarea.value); // escapes its input
+  btnEditTicket.textContent = on ? "Done" : "Edit";
+  btnEditTicket.setAttribute("aria-pressed", String(on));
+  btnRestore.hidden = !state.previousTicket;
+}
+
+btnEditTicket.addEventListener("click", () => {
+  const start = resultTextarea.hidden;
+  setEditingTicket(start);
+  if (start) resultTextarea.focus(); else saveTicketToHistory();
+});
+
+let ticketSaveTimer = null;
+resultTextarea.addEventListener("input", () => {
+  clearTimeout(ticketSaveTimer);
+  ticketSaveTimer = setTimeout(() => { saveResult(); saveTicketToHistory(); }, 400);
+});
+
+// Keeps the Insights entry the same as what's on screen.
+function saveTicketToHistory() {
+  if (!state.historyId || !resultTextarea.value) return;
+  chrome.runtime.sendMessage({ type: "HISTORY_SET_TICKET", id: state.historyId, ticket: resultTextarea.value }).catch(() => {});
+}
+
+// Call before replacing the ticket on screen, so it can be brought back.
+function rememberTicket(next) {
+  const current = resultTextarea.value;
+  if (!current || current === next) return;
+  state.previousTicket = { ticket: current, historyId: state.historyId, chatHistory: state.chatHistory };
+}
+
+// Swaps the two versions, so restoring can itself be undone.
+btnRestore.addEventListener("click", () => {
+  const previous = state.previousTicket;
+  if (!previous) return;
+  if (activeChatRefine) cancelChatRefine({ silent: true });
+  rememberTicket(previous.ticket);
+  state.historyId = previous.historyId;
+  state.chatHistory = previous.chatHistory || [];
+  setTicketText(previous.ticket);
+  renderChatHistory();
+  saveResult();
+  saveTicketToHistory();
+  showToast("Previous version restored", "success");
+});
+
 // ── Result ────────────────────────────────────────────────────────────────────
-function showResult(ticket) {
-  resultTextarea.value = ticket;
+function showResult(ticket, historyId = null) {
+  rememberTicket(ticket);
+  setTicketText(ticket);
+  state.historyId = historyId;
   state.chatHistory = []; // Clear chat history for fresh generation
   displayResultPanel();
 
@@ -2073,7 +2219,8 @@ function displayResultPanel() {
     state.screenshots.forEach((src, i) => {
       // Create screenshot container with image and controls
       const screenshotContainer = document.createElement("div");
-      screenshotContainer.style.cssText = "position: relative; display: inline-block; margin: 2px;";
+      screenshotContainer.className = "media-item";
+      screenshotContainer.style.cssText = "display: inline-block; margin: 2px;";
       
       const img = document.createElement("img");
       img.decoding = "async";
@@ -2130,6 +2277,7 @@ function displayResultPanel() {
       screenshotContainer.appendChild(img);
       screenshotContainer.appendChild(viewBtn);
       screenshotContainer.appendChild(editBtn);
+      screenshotContainer.appendChild(makeMediaCopyButton(`Copy screenshot ${i + 1}`, () => copyScreenshot(src, i + 1)));
       screenshotsGrid.appendChild(screenshotContainer);
     });
     screenshotsContainer.style.display = "block";
@@ -2143,6 +2291,7 @@ function displayResultPanel() {
 // Video/GIF in the result panel. Also called once recorded media finishes
 // decoding after startup, since that can land after the panel is shown.
 function syncResultMedia() {
+  updateCopyAllButtons();
   if (!resultPanel.classList.contains("visible")) return;
 
   // Show video preview and controls if video is available
@@ -2166,14 +2315,33 @@ function syncResultMedia() {
   }
 }
 
-// Copy a single image to clipboard
+// ── Copying screenshots ──────────────────────────────────────────────────────
+async function copyScreenshot(dataUrl, index) {
+  await copyPng(await dataUrlToPngBlob(dataUrl));
+  showToast(`Screenshot ${index} copied!`, "success");
+}
+
+async function copyAllScreenshots() {
+  await copyPng(await createCompositeImage(state.screenshots));
+  showToast(`${state.screenshots.length} screenshots copied as one image`, "success");
+}
+
+// "Copy all" appears once there are 2+ screenshots.
+function updateCopyAllButtons() {
+  for (const id of ["btn-copy-all-shots", "btn-result-copy-all-shots"]) {
+    $(id).style.display = state.screenshots.length > 1 ? "inline-flex" : "none";
+  }
+}
+
+for (const id of ["btn-copy-all-shots", "btn-result-copy-all-shots"]) {
+  $(id).innerHTML = `${icons.copy}<span>Copy all</span>`;
+  $(id).addEventListener("click", () => runCopy($(id), copyAllScreenshots));
+}
+
+// Clicking a result screenshot copies it too
 async function copyImageToClipboard(dataUrl, index) {
   try {
-    const blob = await dataUrlToPngBlob(dataUrl);
-    await navigator.clipboard.write([
-      new ClipboardItem({ "image/png": blob })
-    ]);
-    showToast(`Screenshot ${index} copied!`, "success");
+    await copyScreenshot(dataUrl, index);
   } catch (err) {
     // Fallback: open image in new tab for manual copy
     showToast("Right-click the image and select 'Copy image'", "error");
@@ -2292,11 +2460,8 @@ btnCopy.addEventListener("click", async () => {
 
 btnRegen.addEventListener("click", () => {
   if (activeChatRefine) cancelChatRefine({ silent: true }); // its reply would overwrite the new ticket
-  state.hasRestoredResult = false; // the old ticket is being replaced
-  resultPanel.classList.remove("visible");
-  capturePanel.style.display = "block";
-  resizeNoteInput(); // was hidden while the result panel showed, so re-measure
   inputEditSection.classList.remove("expanded");
+  // The current ticket stays on screen until the new one arrives
   btnGenerate.click();
 });
 
@@ -2326,8 +2491,6 @@ btnRegenEdit.addEventListener("click", () => {
   saveSession();
   updateNoteInputClear();
   updateGenerateBtn();
-  // Capture panel is hidden here; btnRegen re-shows it and resizes the note
-
   btnRegen.click();
 });
 
@@ -2354,7 +2517,8 @@ btnReset.addEventListener("click", async () => {
   chrome.storage.local.remove(VIDEO_RECORDING_KEY);
   chrome.storage.local.remove(GIF_RECORDING_KEY);
   noteInput.value = ""; fieldComp.value = ""; fieldSev.value = "Medium";
-  resultTextarea.value = "";
+  state.previousTicket = null;
+  setTicketText("");
   clearSession();
   state.historyId = null;
   // Starting over abandons any refine still running.
@@ -2369,13 +2533,11 @@ btnReset.addEventListener("click", async () => {
   chatHistory.innerHTML = "";
 
   // Reset video UI
-  videoPreview.style.display = "none";
   if (state.videoRecordingEnabled && btnRecord) {
     btnRecord.style.display = "block";
   }
 
   // Reset GIF UI
-  gifPreview.style.display = "none";
   btnGif.style.display = "block";
 
   renderGrid(); updateGenerateBtn(); clearError();
@@ -2409,7 +2571,12 @@ chatInput.addEventListener("input", () => {
 });
 
 function setLoading(on) {
+  state.isLoading = on;
   btnGenerate.disabled = on;
+  // Nothing that would change or clear the ticket while its replacement is written
+  [btnRegen, btnRegenEdit, btnReset, btnEditTicket, btnImprove, btnRestore].forEach((b) => { b.disabled = on; });
+  if (on && !resultTextarea.hidden) setEditingTicket(false);
+  updateActionBar();
   loadingBar.classList.toggle("visible", on);
   loadingText.classList.toggle("visible", on);
   btnCancelGenerate.style.display = on ? "block" : "none";
@@ -2431,8 +2598,30 @@ btnCancelGenerate.addEventListener("click", async () => {
   btnCancelGenerate.disabled = false;
   showToast("Ticket generation cancelled", "info");
 });
-function showError(msg) { errorBox.textContent = msg; errorBox.classList.add("visible"); }
-function clearError()   { errorBox.classList.remove("visible"); errorBox.textContent = ""; }
+function openSettings() {
+  chrome.tabs.create({ url: chrome.runtime.getURL("settings.html") });
+}
+
+// Key problems are fixed in Settings, so those errors come with a button to it.
+function showError(msg, { settings = /api[ _-]?key|unauthori[sz]ed|authentication/i.test(msg) } = {}) {
+  errorBox.textContent = msg;
+  if (settings) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "error-action";
+    b.textContent = "Open Settings";
+    b.addEventListener("click", openSettings);
+    errorBox.appendChild(b);
+  }
+  errorBox.classList.add("visible");
+  updateActionBar();
+}
+function clearError() { errorBox.classList.remove("visible"); errorBox.textContent = ""; updateActionBar(); }
+
+// Over a finished ticket the bar is hidden unless it has something to say.
+function updateActionBar() {
+  $("action-bar").classList.toggle("active", state.isLoading || errorBox.classList.contains("visible"));
+}
 
 // Update clear button visibility based on note input content
 function updateNoteInputClear() {
@@ -2458,27 +2647,40 @@ function showToast(message, type = "info", duration = 3000) {
 }
 
 // ── Confirmation Dialog ──────────────────────────────────────────────────────
+// Resolves true (confirm), false (cancel button) or null (dismissed with Esc).
 let dialogResolve = null;
+let dialogReturnFocus = null;
 
 function showConfirmDialog(title, message, confirmText = "Confirm", cancelText = "Cancel") {
   return new Promise((resolve) => {
     dialogResolve = resolve;
+    dialogReturnFocus = document.activeElement;
     $("dialog-title").textContent = title;
     $("dialog-message").textContent = message;
     $("dialog-confirm").textContent = confirmText;
     $("dialog-cancel").textContent = cancelText;
     $("dialog-overlay").classList.add("visible");
+    $("dialog-cancel").focus(); // the safe choice: most of these delete something
   });
 }
 
-$("dialog-cancel").addEventListener("click", () => {
+function closeDialog(answer) {
   $("dialog-overlay").classList.remove("visible");
-  if (dialogResolve) dialogResolve(false);
-});
+  if (dialogReturnFocus?.isConnected) dialogReturnFocus.focus({ preventScroll: true });
+  dialogResolve?.(answer);
+  dialogResolve = null;
+}
 
-$("dialog-confirm").addEventListener("click", () => {
-  $("dialog-overlay").classList.remove("visible");
-  if (dialogResolve) dialogResolve(true);
+$("dialog-cancel").addEventListener("click", () => closeDialog(false));
+$("dialog-confirm").addEventListener("click", () => closeDialog(true));
+$("dialog-overlay").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault(); // Esc would otherwise close the whole popup
+    closeDialog(null);
+  } else if (e.key === "Tab") {
+    e.preventDefault();
+    (document.activeElement === $("dialog-cancel") ? $("dialog-confirm") : $("dialog-cancel")).focus();
+  }
 });
 
 // ── Image Preview Modal ──────────────────────────────────────────────────────
@@ -2571,7 +2773,7 @@ $("preview-next").addEventListener("click", (e) => {
 // Keyboard navigation for preview
 document.addEventListener("keydown", (e) => {
   if ($("preview-modal").classList.contains("visible")) {
-    if (e.key === "Escape") closePreview();
+    if (e.key === "Escape") { e.preventDefault(); closePreview(); }
     if (e.key === "ArrowLeft") $("preview-prev").click();
     if (e.key === "ArrowRight") $("preview-next").click();
   }
@@ -2655,8 +2857,9 @@ btnImprove.addEventListener("click", async () => {
       state.chatHistory.push({ role: "ai", content: "Ticket updated ✓" });
       renderChatHistory();
 
-      // Update ticket
-      resultTextarea.value = res.ticket;
+      // Update ticket; the version before this change can be restored
+      rememberTicket(res.ticket);
+      setTicketText(res.ticket);
       saveResult();
       announceTicket(res.truncated, "Ticket improved!");
     } else {

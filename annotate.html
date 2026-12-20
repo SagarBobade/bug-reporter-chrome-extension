@@ -8,25 +8,13 @@
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-    :root {
-      --bg: #0f172a;
-      --surface: #1e293b;
-      --surface2: #334155;
-      --border: #334155;
-      --accent: #4f46e5;
-      --accent2: #7c3aed;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --success: #10b981;
-      --danger: #ef4444;
-      --radius: 8px;
-    }
+    :root { --muted: var(--text-soft); } /* the other colours are in themes.css */
 
     body {
       background: var(--bg);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      min-height: 100vh;
+      font-family: var(--font-ui);
+      height: 100vh; /* the screenshot scrolls; toolbar and help stay in view */
       display: flex;
       flex-direction: column;
     }
@@ -35,7 +23,7 @@
     .header {
       padding: 12px 20px;
       background: var(--surface);
-      border-bottom: 1px solid var(--border);
+      border-bottom: var(--bw) solid var(--border);
       display: flex;
       align-items: center;
       gap: 16px;
@@ -55,12 +43,12 @@
     .btn {
       padding: 8px 16px;
       border-radius: var(--radius);
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-family: var(--font-ui);
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
       transition: all 0.2s;
-      border: 1px solid var(--border);
+      border: var(--bw) solid var(--border);
       background: var(--surface2);
       color: var(--text);
       display: flex;
@@ -68,21 +56,23 @@
       gap: 6px;
     }
 
-    .btn:hover { border-color: var(--accent); color: var(--accent); }
+    .btn:hover { border-color: var(--accent-text); color: var(--text); }
+    .btn:focus-visible, .tool-btn:focus-visible, .size-btn:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
     .btn.primary {
       background: var(--accent);
       border-color: var(--accent);
-      color: #000;
+      color: var(--on-accent);
     }
-    .btn.primary:hover { background: #4338ca; }
-    .btn.danger { border-color: var(--danger); color: var(--danger); }
-    .btn.danger:hover { background: var(--danger); color: #fff; }
+    .btn.primary:hover { background: var(--accent-hover); color: var(--on-accent); }
+    .btn.danger { border-color: var(--danger-line); color: var(--danger-text); }
+    .btn.danger:hover { background: var(--danger-dark); color: var(--on-danger); }
+    .btn svg { width: 14px; height: 14px; }
 
     /* ── Toolbar ─────────────────────────────────────────────── */
     .toolbar {
       padding: 10px 20px;
       background: var(--surface);
-      border-bottom: 1px solid var(--border);
+      border-bottom: var(--bw) solid var(--border);
       display: flex;
       align-items: center;
       gap: 12px;
@@ -100,7 +90,7 @@
     .tool-btn {
       width: 36px;
       height: 36px;
-      border-radius: 4px;
+      border-radius: calc(4px * var(--round));
       border: none;
       background: transparent;
       color: var(--muted);
@@ -113,7 +103,9 @@
     }
 
     .tool-btn:hover { color: var(--text); background: var(--bg); }
-    .tool-btn.active { color: var(--accent); background: var(--bg); }
+    .tool-btn.active { color: var(--accent-text); background: var(--bg); box-shadow: inset 0 0 0 1px var(--accent-text); }
+    .tool-btn:disabled { opacity: 0.35; cursor: not-allowed; background: transparent; }
+    .tool-btn svg { width: 19px; height: 19px; display: block; }
 
     .color-picker-wrapper {
       display: flex;
@@ -122,8 +114,7 @@
     }
 
     .color-picker-label {
-      font-size: 11px;
-      font-family: 'SF Mono', Monaco, monospace;
+      font-size: 12px;
       color: var(--muted);
     }
 
@@ -140,46 +131,31 @@
       transition: transform 0.1s, box-shadow 0.1s;
     }
     .swatch:hover { transform: scale(1.12); }
-    .swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .swatch:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
     .swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--text); }
 
-    .size-slider-wrapper {
+    /* Line thickness and text size: each button shows the line it draws */
+    .size-btn {
+      width: 36px;
+      height: 36px;
+      border: none;
+      border-radius: calc(4px * var(--round));
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
       display: flex;
       align-items: center;
-      gap: 8px;
+      justify-content: center;
     }
-
-    .size-slider {
-      width: 80px;
-      height: 4px;
-      -webkit-appearance: none;
-      background: var(--border);
-      border-radius: 2px;
-      outline: none;
-    }
-
-    .size-slider::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      width: 14px;
-      height: 14px;
-      background: var(--accent);
-      border-radius: 50%;
-      cursor: pointer;
-    }
-
-    .size-value {
-      font-size: 11px;
-      font-family: 'SF Mono', Monaco, monospace;
-      color: var(--muted);
-      min-width: 28px;
-    }
+    .size-btn:hover { color: var(--text); background: var(--bg); }
+    .size-btn::before { content: ""; width: 20px; height: var(--line); border-radius: calc(99px * var(--round)); background: currentColor; }
+    .size-btn[aria-checked="true"] { color: var(--accent-text); background: var(--bg); box-shadow: inset 0 0 0 1px var(--accent-text); }
 
     /* ── Canvas Area ─────────────────────────────────────────── */
     .canvas-container {
       flex: 1;
+      min-height: 0;
       display: flex;
-      align-items: center;
-      justify-content: center;
       padding: 20px;
       overflow: auto;
       background: var(--bg);
@@ -187,6 +163,8 @@
 
     .canvas-wrapper {
       position: relative;
+      flex: none;
+      margin: auto; /* centres, and still scrolls to every edge when too big */
       box-shadow: 0 4px 20px rgba(0,0,0,0.5);
       border-radius: var(--radius);
       overflow: hidden;
@@ -225,70 +203,75 @@
     /* ── Instructions ─────────────────────────────────────────── */
     .instructions {
       padding: 8px 20px;
+      min-height: 56px; /* two lines, so the canvas doesn't jump between tools */
       background: var(--surface);
-      border-top: 1px solid var(--border);
-      font-size: 11px;
-      font-family: 'SF Mono', Monaco, monospace;
+      border-top: var(--bw) solid var(--border);
+      font-size: 13px;
+      line-height: 1.5;
       color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
       text-align: center;
     }
 
-    /* ── Toast ─────────────────────────────────────────────────── */
-    .toast {
-      position: fixed;
-      top: 20px;
-      right: 20px;
-      padding: 12px 20px;
-      background: var(--success);
-      color: #000;
-      border-radius: var(--radius);
-      font-family: 'SF Mono', Monaco, monospace;
-      font-size: 12px;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-      animation: toast-in 0.3s ease-out;
-      z-index: 1000;
-    }
+    #toast-container { top: auto; bottom: 72px; } /* clear of Save, Discard and the help line */
 
-    .toast.error { background: var(--danger); color: #fff; }
-    .toast.hiding { animation: toast-out 0.2s ease-in forwards; }
+    /* ── Nothing to annotate ──────────────────────────────────── */
+    .empty-state {
+      margin: auto;
+      max-width: 420px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .empty-state h2 { font-size: 18px; }
+    .empty-state p { font-size: 14px; line-height: 1.5; color: var(--muted); }
+    body.empty .toolbar, body.empty .instructions, body.empty .header-actions, body.empty .canvas-wrapper { display: none; }
+    [hidden] { display: none !important; }
 
-    @keyframes toast-in {
-      from { opacity: 0; transform: translateY(-10px); }
-      to { opacity: 1; transform: translateY(0); }
+    /* ── Discard confirmation ─────────────────────────────────── */
+    .confirm {
+      margin: auto;
+      width: min(400px, calc(100vw - 32px));
+      padding: 20px;
+      border: var(--bw) solid var(--border-strong);
+      border-radius: calc(12px * var(--round));
+      background: var(--surface);
+      color: var(--text);
     }
-    @keyframes toast-out {
-      from { opacity: 1; }
-      to { opacity: 0; }
-    }
+    .confirm::backdrop { background: rgba(0, 0, 0, 0.6); }
+    .confirm h2 { font-size: 16px; margin-bottom: 6px; }
+    .confirm p { font-size: 13px; line-height: 1.5; color: var(--muted); margin-bottom: 16px; }
+    .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
   </style>
+  <link rel="stylesheet" href="themes.css">
+  <script src="theme.js"></script>
 </head>
 <body>
 
 <header class="header">
   <h1>📝 Annotate Screenshot</h1>
   <div class="header-actions">
-    <button class="btn danger" id="btn-discard">✕ Discard</button>
-    <button class="btn primary" id="btn-save">✓ Save & Add to Report</button>
+    <button class="btn danger" id="btn-discard">Discard</button>
+    <button class="btn primary" id="btn-save">Save &amp; add to report</button>
   </div>
 </header>
 
 <div class="toolbar">
-  <div class="tool-group">
-    <button class="tool-btn active" data-tool="draw" title="Freehand Draw" aria-label="Freehand Draw">✏️</button>
-    <button class="tool-btn" data-tool="arrow" title="Arrow" aria-label="Arrow">➜</button>
-    <button class="tool-btn" data-tool="rect" title="Rectangle" aria-label="Rectangle">▢</button>
-    <button class="tool-btn" data-tool="roundrect" title="Rounded Rectangle" aria-label="Rounded Rectangle">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="5"></rect></svg>
-    </button>
-    <button class="tool-btn" data-tool="ellipse" title="Circle / Oval (drag edges to stretch)" aria-label="Circle / Oval (drag edges to stretch)">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8.5"></circle></svg>
-    </button>
-    <button class="tool-btn" data-tool="blur" title="Blur / redact private data" aria-label="Blur or redact private data">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M3 12h18M9 5v14M15 5v14" stroke-width="1.5"></path></svg>
-    </button>
-    <button class="tool-btn" data-tool="highlight" title="Highlight" aria-label="Highlight">🖍️</button>
-    <button class="tool-btn" data-tool="text" title="Text" aria-label="Text">T</button>
-    <button class="tool-btn" data-tool="crop" title="Crop" aria-label="Crop">✂️</button>
+  <div class="tool-group" role="group" aria-label="Tools">
+    <!-- icons and pressed state are set by annotate.js -->
+    <button class="tool-btn active" data-tool="draw" title="Draw freehand" aria-label="Draw freehand"></button>
+    <button class="tool-btn" data-tool="arrow" title="Arrow" aria-label="Arrow"></button>
+    <button class="tool-btn" data-tool="rect" title="Rectangle" aria-label="Rectangle"></button>
+    <button class="tool-btn" data-tool="roundrect" title="Rounded rectangle" aria-label="Rounded rectangle"></button>
+    <button class="tool-btn" data-tool="ellipse" title="Circle or oval (drag its edges to stretch)" aria-label="Circle or oval"></button>
+    <button class="tool-btn" data-tool="blur" title="Blur private data" aria-label="Blur private data"></button>
+    <button class="tool-btn" data-tool="highlight" title="Highlight" aria-label="Highlight"></button>
+    <button class="tool-btn" data-tool="text" title="Text" aria-label="Text"></button>
+    <button class="tool-btn" data-tool="crop" title="Crop" aria-label="Crop"></button>
   </div>
 
   <div class="color-picker-wrapper">
@@ -296,17 +279,24 @@
     <div class="swatches" id="swatches" role="radiogroup" aria-labelledby="color-label"></div>
   </div>
 
-  <div class="tool-group">
-    <button class="tool-btn" id="btn-undo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">↶</button>
-    <button class="tool-btn" id="btn-redo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">↷</button>
+  <div class="color-picker-wrapper">
+    <span class="color-picker-label" id="size-label">Size:</span>
+    <div class="tool-group" id="sizes" role="radiogroup" aria-labelledby="size-label"></div>
   </div>
 
-  <div class="tool-group">
-    <button class="tool-btn" id="btn-clear" title="Clear All Annotations" aria-label="Clear All Annotations">🗑️</button>
+  <div class="tool-group" role="group" aria-label="History">
+    <button class="tool-btn" id="btn-undo" disabled></button>
+    <button class="tool-btn" id="btn-redo" disabled></button>
+    <button class="tool-btn" id="btn-clear" title="Clear all annotations" aria-label="Clear all annotations"></button>
   </div>
 </div>
 
 <div class="canvas-container">
+  <div class="empty-state" id="empty-state" hidden>
+    <h2 id="empty-title">No screenshot to annotate</h2>
+    <p id="empty-text">Open BugReporter from the toolbar and choose “Capture &amp; Annotate”, or click the pencil on a screenshot you already took.</p>
+    <button class="btn primary" id="btn-close-empty">Close this tab</button>
+  </div>
   <div class="canvas-wrapper">
     <canvas id="canvas"></canvas>
     <div class="crop-overlay" id="crop-overlay">
@@ -315,9 +305,16 @@
   </div>
 </div>
 
-<div class="instructions" id="instructions">
-  Select a tool and draw on the screenshot. Click "Save & Add to Report" when done.
-</div>
+<div class="instructions" id="instructions" role="status"></div>
+
+<dialog class="confirm" id="discard-dialog" aria-labelledby="discard-title" aria-describedby="discard-text">
+  <h2 id="discard-title">Discard your changes?</h2>
+  <p id="discard-text">Everything you drew on this screenshot will be lost.</p>
+  <form method="dialog" class="confirm-actions">
+    <button class="btn" value="keep" autofocus>Keep editing</button>
+    <button class="btn danger" value="discard">Discard changes</button>
+  </form>
+</dialog>
 
 <script src="icons.js"></script>
 <script src="toast.js"></script>

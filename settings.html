@@ -8,18 +8,7 @@
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-    :root {
-      --bg: #0f172a;
-      --surface: #1e293b;
-      --surface2: #334155;
-      --border: #334155;
-      --accent: #4f46e5;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --success: #10b981;
-      --danger: #ef4444;
-      --radius: 8px;
-    }
+    :root { --muted: #b0bccd; } /* the other colours are in themes.css */
 
     body {
       width: 100%;
@@ -28,7 +17,7 @@
       min-height: 100vh;
       background: var(--bg);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-family: var(--font-ui);
       font-size: 14px;
       line-height: 1.5;
       padding-bottom: 80px;
@@ -37,7 +26,7 @@
     /* ── Header ── */
     .header {
       padding: 16px 24px;
-      border-bottom: 1px solid var(--border);
+      border-bottom: var(--bw) solid var(--border);
       display: flex;
       align-items: center;
       gap: 12px;
@@ -48,7 +37,7 @@
     }
     .logo { font-size: 26px; }
     .header-text h1 { font-size: 20px; font-weight: 800; }
-    .header-text p { font-size: 11px; color: var(--muted); font-family: 'SF Mono', Monaco, monospace; text-transform: uppercase; letter-spacing: 0.5px; }
+    .header-text p { font-size: 12px; color: var(--muted); font-family: var(--font-label); text-transform: uppercase; letter-spacing: 0.5px; }
 
     /* ── Content Grid ──
        Two independent column stacks (not rows of pairs) so cards of different
@@ -85,37 +74,56 @@
       flex-direction: column;
       gap: 12px;
       background: var(--surface);
-      border: 1px solid var(--border);
+      border: var(--bw) solid var(--border);
       border-radius: var(--radius);
       padding: 16px;
     }
     .section-title {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 1px;
-      color: var(--accent);
+      color: var(--accent-text);
       display: flex;
       align-items: center;
       gap: 8px;
       margin-bottom: 4px;
     }
     .section-title::after { content: ''; flex: 1; height: 1px; background: var(--border); }
-    .section-desc {
-      font-size: 11px;
-      color: var(--muted);
-      font-family: 'SF Mono', Monaco, monospace;
-      line-height: 1.6;
-      background: var(--surface2);
-      padding: 8px 10px;
-      border-radius: var(--radius);
-      border-left: 2px solid var(--border);
+    .section-desc { font-size: 13px; color: var(--muted); line-height: 1.55; }
+    .section-desc a { color: var(--accent-text); }
+
+    /* ── Section links ── */
+    .section-nav {
+      position: sticky;
+      top: var(--header-h, 73px);
+      z-index: 9;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 8px 20px;
+      background: var(--bg);
+      border-bottom: var(--bw) solid var(--border);
     }
+    .section-nav a {
+      padding: 5px 10px;
+      border-radius: calc(99px * var(--round));
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--muted);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .section-nav a:hover { background: var(--surface); color: var(--text); }
+    .section-nav a:focus-visible { outline: 2px solid var(--accent-text); }
+    .section { scroll-margin-top: calc(var(--header-h, 73px) + var(--nav-h, 46px) + 12px); }
+    .section:target { border-color: var(--accent-text); }
+    @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 
     /* ── Field ── */
     .field { display: flex; flex-direction: column; gap: 5px; }
     .field label {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 600;
       color: var(--text);
       display: flex;
@@ -123,27 +131,51 @@
       justify-content: space-between;
     }
     .field label span {
-      font-size: 10px;
+      font-size: 12px;
       color: var(--muted);
-      font-family: 'SF Mono', Monaco, monospace;
+      font-family: var(--font-label);
       font-weight: 400;
     }
     .field input, .field textarea, .field select {
       padding: 9px 11px;
       background: var(--surface2);
-      border: 1px solid var(--border);
+      border: var(--bw) solid var(--border);
       border-radius: var(--radius);
       color: var(--text);
-      font-family: 'SF Mono', Monaco, monospace;
-      font-size: 11px;
+      font-family: var(--font-label);
+      font-size: 12px;
       outline: none;
       transition: border-color 0.2s;
       width: 100%;
       line-height: 1.5;
     }
     .field input:focus, .field textarea:focus, .field select:focus { border-color: var(--accent); }
+    .field [aria-invalid="true"] { border-color: var(--danger-line); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 25%, transparent); }
     .field textarea { resize: vertical; min-height: 100px; }
     .field input::placeholder, .field textarea::placeholder { color: var(--muted); }
+
+    /* ── Theme picker: each card is drawn in its own theme's colours ── */
+    .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+    .theme-card {
+      position: relative;
+      display: block;
+      overflow: hidden;
+      cursor: pointer;
+      background: var(--bg);
+      color: var(--text);
+      border: 2px solid var(--border-strong);
+      border-radius: 8px;
+    }
+    .theme-card input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+    .theme-card:has(:checked) { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+    .theme-card:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: 4px; }
+    .theme-sample { display: flex; align-items: center; gap: 6px; padding: 8px 10px; background: var(--surface); border-bottom: 1px solid var(--border); }
+    .theme-sample b { font-size: 12px; font-weight: 600; color: var(--accent-text); }
+    .theme-sample i { height: 14px; flex: 1; background: var(--surface2); border: 1px solid var(--border); border-radius: 3px; }
+    .theme-sample u { width: 30px; height: 14px; background: var(--accent); border-radius: 3px; }
+    .theme-name { display: flex; justify-content: space-between; padding: 8px 10px 0; font-size: 13px; font-weight: 700; }
+    .theme-card:has(:checked) .theme-name::after { content: "✓"; color: var(--accent-text); }
+    .theme-hint { display: block; padding: 0 10px 9px; font-size: 12px; color: var(--text); }
 
     /* ── Sections checklist ── */
     .sections-grid {
@@ -160,19 +192,19 @@
       gap: 8px;
       padding: 8px 10px;
       background: var(--surface2);
-      border: 1px solid var(--border);
+      border: var(--bw) solid var(--border);
       border-radius: var(--radius);
       cursor: pointer;
       transition: all 0.2s;
       user-select: none;
     }
     .section-check:hover, .format-toggle:hover { border-color: var(--accent); }
-    .section-check.checked, .format-toggle.checked { border-color: var(--accent); background: rgba(232,255,71,0.05); }
+    .section-check.checked, .format-toggle.checked { border-color: var(--accent); background: var(--check-bg); }
     .section-check input[type=checkbox] { display: none; }
     .check-box {
       width: 14px; height: 14px;
-      border: 1px solid var(--border);
-      border-radius: 3px;
+      border: var(--bw) solid var(--check-line);
+      border-radius: calc(3px * var(--round));
       flex-shrink: 0;
       display: flex; align-items: center; justify-content: center;
       font-size: 9px;
@@ -181,9 +213,11 @@
     .section-check.checked .check-box, .format-toggle.checked .check-box {
       background: var(--accent);
       border-color: var(--accent);
-      color: #000;
+      color: var(--on-accent);
     }
-    .check-label { font-size: 11px; font-family: 'SF Mono', Monaco, monospace; }
+    .section-check:focus-visible, .format-toggle:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+    .section-check.invalid { border-color: var(--danger); }
+    .check-label { font-size: 12px; font-family: var(--font-label); }
 
     /* ── Tag input ── */
     .tag-input-wrap {
@@ -192,7 +226,7 @@
       gap: 6px;
       padding: 8px;
       background: var(--surface2);
-      border: 1px solid var(--border);
+      border: var(--bw) solid var(--border);
       border-radius: var(--radius);
       min-height: 42px;
       cursor: text;
@@ -202,34 +236,38 @@
     .tag {
       display: flex; align-items: center; gap: 4px;
       padding: 2px 8px;
-      background: rgba(232,255,71,0.1);
-      border: 1px solid rgba(232,255,71,0.3);
-      border-radius: 20px;
-      font-size: 10px;
-      font-family: 'SF Mono', Monaco, monospace;
-      color: var(--accent);
+      background: var(--tag-bg);
+      border: var(--bw) solid var(--tag-line);
+      border-radius: calc(20px * var(--round));
+      font-size: 12px;
+      font-family: var(--font-label);
+      color: var(--accent-text);
     }
     .tag button {
-      background: none; border: none; color: var(--accent);
-      cursor: pointer; font-size: 11px; padding: 0; line-height: 1;
+      background: none; border: none; color: var(--accent-text);
+      cursor: pointer; font-size: 12px; padding: 0; line-height: 1;
       opacity: 0.6;
     }
     .tag button:hover { opacity: 1; }
     .tag-input {
       flex: 1; min-width: 100px;
       background: none; border: none; outline: none;
-      color: var(--text); font-family: 'SF Mono', Monaco, monospace;
-      font-size: 11px; padding: 2px 4px;
+      color: var(--text); font-family: var(--font-label);
+      font-size: 12px; padding: 2px 4px;
     }
-    .tag-hint { font-size: 10px; color: var(--muted); font-family: 'SF Mono', Monaco, monospace; }
+    .field .tag-input { background: none; border-color: transparent; } /* its wrapper is the box */
+    .tag-hint { font-size: 12px; color: var(--muted); font-family: var(--font-label); }
+
+    .check-label code { padding: 0 4px; border-radius: calc(3px * var(--round)); background: var(--bg); }
 
     /* ── API key row ── */
+    .api-key-section .field + .field { margin-top: 12px; }
     .key-row { display: flex; gap: 6px; }
     .key-row input { flex: 1; }
     .btn-reveal, .btn-test {
       padding: 0 10px;
       background: var(--surface2);
-      border: 1px solid var(--border);
+      border: var(--bw) solid var(--border);
       border-radius: var(--radius);
       color: var(--muted);
       font-size: 13px;
@@ -237,18 +275,21 @@
       transition: all 0.2s;
       flex-shrink: 0;
     }
-    .btn-reveal:hover, .btn-test:hover { border-color: var(--accent); color: var(--accent); }
+    .btn-reveal svg { width: 16px; height: 16px; }
+    .btn-reveal[aria-pressed="true"] { border-color: var(--accent-text); color: var(--accent-text); }
+    .btn-reveal:focus-visible, .btn-test:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+    .btn-reveal:hover, .btn-test:hover { border-color: var(--accent); color: var(--accent-text); }
     .btn-test {
-      font-family: 'SF Mono', Monaco, monospace;
-      font-size: 10px;
+      font-family: var(--font-label);
+      font-size: 12px;
       padding: 0 12px;
     }
     .btn-test:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn-test.testing { color: var(--accent); }
+    .btn-test.testing { color: var(--accent-text); }
     .api-test-result {
       margin-top: 6px;
-      font-size: 11px;
-      font-family: 'SF Mono', Monaco, monospace;
+      font-size: 12px;
+      font-family: var(--font-label);
       display: none;
     }
     .api-test-result.visible { display: block; }
@@ -256,15 +297,15 @@
     /* Voice privacy note (same treatment as the key note, quieter) */
     .voice-privacy {
       display: flex; gap: 8px; margin: 10px 0 0;
-      font-size: 11.5px; line-height: 1.55; color: var(--muted);
+      font-size: 12px; line-height: 1.55; color: var(--muted);
     }
 
     /* Key privacy note */
     .key-privacy {
       margin-top: 12px;
       padding: 10px 12px;
-      border: 1px solid rgba(16, 185, 129, 0.35);
-      background: rgba(16, 185, 129, 0.07);
+      border: var(--bw) solid color-mix(in srgb, var(--success) 35%, transparent);
+      background: color-mix(in srgb, var(--success) 7%, transparent);
       border-radius: var(--radius);
       font-size: 12px;
       line-height: 1.55;
@@ -272,28 +313,34 @@
     }
     .key-privacy-lead { display: flex; gap: 8px; margin: 0; }
     .key-privacy-lead code {
-      font-family: 'SF Mono', Monaco, monospace;
-      font-size: 11px;
+      font-family: var(--font-label);
+      font-size: 12px;
       background: var(--surface2);
       padding: 1px 5px;
-      border-radius: 4px;
+      border-radius: calc(4px * var(--round));
       overflow-wrap: anywhere;
     }
     .key-privacy-details { margin-top: 8px; }
     .key-privacy-details summary {
       cursor: pointer;
       color: var(--muted);
-      font-size: 11px;
+      font-size: 12px;
       width: fit-content;
     }
     .key-privacy-details summary:hover,
     .key-privacy-details summary:focus-visible { color: var(--text); }
-    .key-privacy-details ul { margin: 8px 0 0 18px; padding: 0; color: var(--muted); font-size: 11.5px; }
+    .key-privacy-details ul { margin: 8px 0 0 18px; padding: 0; color: var(--muted); font-size: 12px; }
     .key-privacy-details li + li { margin-top: 4px; }
     .api-test-result.success { color: var(--success); }
-    .api-test-result.error { color: var(--danger); }
+    .api-test-result.error { color: var(--danger-text); }
+
+    .section[hidden] { display: none; }
 
     /* ── Save bar ── */
+    .support-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; padding: 0 24px 24px; }
+    .support-links a { font-size: 13px; line-height: 24px; color: var(--muted); }
+    .support-links a:hover, .support-links a:focus-visible { color: var(--text); }
+
     .save-bar {
       position: fixed;
       bottom: 0;
@@ -302,7 +349,7 @@
       width: 100%;
       max-width: 1280px;
       background: var(--surface);
-      border-top: 1px solid var(--border);
+      border-top: var(--bw) solid var(--border);
       padding: 12px 24px;
       display: flex;
       align-items: center;
@@ -311,41 +358,42 @@
       z-index: 10;
     }
     .save-status {
-      font-size: 11px;
-      font-family: 'SF Mono', Monaco, monospace;
+      font-size: 12px;
+      font-family: var(--font-label);
       color: var(--muted);
       transition: color 0.3s;
     }
     .save-status.saved { color: var(--success); }
+    .save-status.warn { color: var(--warn-text); }
     .btn-save {
       padding: 9px 24px;
       background: var(--accent);
       border: none;
       border-radius: var(--radius);
-      color: #000;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      color: var(--on-accent);
+      font-family: var(--font-ui);
       font-size: 12px;
       font-weight: 800;
       cursor: pointer;
       transition: all 0.2s;
     }
-    .btn-save:hover { background: #4338ca; }
+    .btn-save:hover { background: var(--accent-hover); color: var(--on-accent); }
     .btn-save:active { transform: scale(0.97); }
 
     .btn-export, .btn-import {
       padding: 7px 12px;
       background: var(--surface2);
-      border: 1px solid var(--border);
+      border: var(--bw) solid var(--border);
       border-radius: var(--radius);
       color: var(--muted);
-      font-family: 'SF Mono', Monaco, monospace;
-      font-size: 10px;
+      font-family: var(--font-label);
+      font-size: 12px;
       cursor: pointer;
       transition: all 0.2s;
     }
     .btn-export:hover, .btn-import:hover {
       border-color: var(--accent);
-      color: var(--accent);
+      color: var(--accent-text);
     }
 
     /* ── Responsive ── */
@@ -363,6 +411,8 @@
       }
     }
   </style>
+  <link rel="stylesheet" href="themes.css">
+  <script src="theme.js"></script>
 </head>
 <body>
 
@@ -375,15 +425,30 @@
   </div>
 </div>
 
+<nav class="section-nav" aria-label="Settings sections">
+  <a href="#sec-ai">AI provider</a>
+  <a href="#sec-product">Product</a>
+  <a href="#sec-title">Title</a>
+  <a href="#sec-description">Description</a>
+  <a href="#sec-voice">Voice</a>
+  <a href="#sec-appearance">Appearance</a>
+  <a href="#sec-sections">Sections</a>
+  <a href="#sec-formatting">Formatting</a>
+  <a href="#sec-history">History</a>
+  <a href="#sec-popup">Popup</a>
+  <a href="#sec-delay">Screenshot delay</a>
+  <a href="#video-config-section" id="nav-video">Video</a>
+</nav>
+
 <div class="content">
 
   <!-- Left column: AI & how the ticket is written -->
   <div class="col">
-    <div class="section">
-      <div class="section-title">AI Provider</div>
-      <div class="section-desc">Choose your preferred AI model for generating bug reports. Each provider requires its own API key.</div>
+    <div class="section" id="sec-ai">
+      <h2 class="section-title">AI Provider</h2>
+      <div class="section-desc">Choose which AI writes your tickets. Each one needs its own API key.</div>
       <div class="field" style="margin-bottom: 12px;">
-        <label>Select AI Model</label>
+        <label for="aiProvider">AI provider</label>
         <select id="aiProvider" style="padding: 10px 12px; font-size: 12px;">
           <option value="gemini">Google Gemini</option>
           <option value="openai">OpenAI</option>
@@ -395,13 +460,13 @@
       <!-- Gemini API Key -->
       <div class="api-key-section" id="gemini-key-section">
         <div class="field">
-          <label>Gemini API Key <span>Get from <a href="https://aistudio.google.com/apikey" target="_blank" style="color: var(--accent);">Google AI Studio</a></span></label>
+          <label for="geminiApiKey">Gemini API Key <span>Get from <a href="https://aistudio.google.com/apikey" target="_blank" style="color: var(--accent-text);">Google AI Studio</a></span></label>
           <div class="key-row">
             <input type="password" id="geminiApiKey" placeholder="AIza..." />
-            <button class="btn-reveal" data-target="geminiApiKey" title="Show/hide key" aria-label="Show or hide API key">👁</button>
+            <button class="btn-reveal" data-target="geminiApiKey"></button>
             <button class="btn-test" data-provider="gemini" title="Test API connection">Test</button>
           </div>
-          <div class="api-test-result" data-provider="gemini"></div>
+          <div class="api-test-result" role="status" data-provider="gemini"></div>
         </div>
         <div class="field">
           <label for="geminiModel">Model <span>Optional. Leave empty for the default</span></label>
@@ -412,13 +477,13 @@
       <!-- OpenAI API Key -->
       <div class="api-key-section" id="openai-key-section" style="display: none;">
         <div class="field">
-          <label>OpenAI API Key <span>Get from <a href="https://platform.openai.com/api-keys" target="_blank" style="color: var(--accent);">OpenAI Platform</a></span></label>
+          <label for="openaiApiKey">OpenAI API Key <span>Get from <a href="https://platform.openai.com/api-keys" target="_blank" style="color: var(--accent-text);">OpenAI Platform</a></span></label>
           <div class="key-row">
             <input type="password" id="openaiApiKey" placeholder="sk-..." />
-            <button class="btn-reveal" data-target="openaiApiKey" title="Show/hide key" aria-label="Show or hide API key">👁</button>
+            <button class="btn-reveal" data-target="openaiApiKey"></button>
             <button class="btn-test" data-provider="openai" title="Test API connection">Test</button>
           </div>
-          <div class="api-test-result" data-provider="openai"></div>
+          <div class="api-test-result" role="status" data-provider="openai"></div>
         </div>
         <div class="field">
           <label for="openaiModel">Model <span>Optional. Leave empty for the default</span></label>
@@ -429,13 +494,13 @@
       <!-- Anthropic API Key -->
       <div class="api-key-section" id="anthropic-key-section" style="display: none;">
         <div class="field">
-          <label>Anthropic API Key <span>Get from <a href="https://console.anthropic.com/settings/keys" target="_blank" style="color: var(--accent);">Anthropic Console</a></span></label>
+          <label for="anthropicApiKey">Anthropic API Key <span>Get from <a href="https://console.anthropic.com/settings/keys" target="_blank" style="color: var(--accent-text);">Anthropic Console</a></span></label>
           <div class="key-row">
             <input type="password" id="anthropicApiKey" placeholder="sk-ant-..." />
-            <button class="btn-reveal" data-target="anthropicApiKey" title="Show/hide key" aria-label="Show or hide API key">👁</button>
+            <button class="btn-reveal" data-target="anthropicApiKey"></button>
             <button class="btn-test" data-provider="anthropic" title="Test API connection">Test</button>
           </div>
-          <div class="api-test-result" data-provider="anthropic"></div>
+          <div class="api-test-result" role="status" data-provider="anthropic"></div>
         </div>
         <div class="field">
           <label for="anthropicModel">Model <span>Optional. Leave empty for the default</span></label>
@@ -446,13 +511,13 @@
       <!-- xAI API Key -->
       <div class="api-key-section" id="xai-key-section" style="display: none;">
         <div class="field">
-          <label>xAI API Key <span>Get from <a href="https://console.x.ai/" target="_blank" style="color: var(--accent);">xAI Console</a></span></label>
+          <label for="xaiApiKey">xAI API Key <span>Get from <a href="https://console.x.ai/" target="_blank" style="color: var(--accent-text);">xAI Console</a></span></label>
           <div class="key-row">
             <input type="password" id="xaiApiKey" placeholder="xai-..." />
-            <button class="btn-reveal" data-target="xaiApiKey" title="Show/hide key" aria-label="Show or hide API key">👁</button>
+            <button class="btn-reveal" data-target="xaiApiKey"></button>
             <button class="btn-test" data-provider="xai" title="Test API connection">Test</button>
           </div>
-          <div class="api-test-result" data-provider="xai"></div>
+          <div class="api-test-result" role="status" data-provider="xai"></div>
         </div>
         <div class="field">
           <label for="xaiModel">Model <span>Optional. Leave empty for the default</span></label>
@@ -481,93 +546,48 @@
       </div>
     </div>
 
-    <div class="section">
-      <div class="section-title">Domain Knowledge</div>
+    <div class="section" id="sec-product">
+      <h2 class="section-title">About your product</h2>
       <div class="field">
-        <label>Product Description <span>injected into prompts</span></label>
+        <label for="domainContext">What it does <span>helps the AI use the right words</span></label>
         <textarea id="domainContext" rows="2" placeholder="e.g. B2B SaaS CRM for sales reps. Main flows: leads, pipeline, reporting."></textarea>
       </div>
       <div class="field">
-        <label>Tech Stack <span>optional</span></label>
+        <label for="techStack">Built with <span>optional</span></label>
         <input type="text" id="techStack" placeholder="e.g. React, Node.js, PostgreSQL" />
       </div>
     </div>
 
-    <div class="section">
-      <div class="section-title">Summary (Title)</div>
+    <div class="section" id="sec-title">
+      <h2 class="section-title">Ticket title</h2>
       <div class="field">
-        <label>Format / Prefix <span>optional</span></label>
+        <label for="summaryFormat">Format <span>optional</span></label>
         <input type="text" id="summaryFormat" placeholder="e.g. Component/Page – what's broken, when it happens" />
       </div>
       <div class="field">
-        <label>Summary Guidelines <span>include/avoid rules</span></label>
+        <label for="summaryGuidelines">Rules <span>what to include or avoid</span></label>
         <textarea id="summaryGuidelines" rows="4" placeholder="Include:&#10;- Exact UI element (button, field, modal)&#10;- When/under what condition it happens&#10;&#10;Avoid:&#10;- Filler openers ('There is an issue where...')&#10;- Vague terms, internal IDs"></textarea>
       </div>
     </div>
 
-    <div class="section">
-      <div class="section-title">Description (Body)</div>
+    <div class="section" id="sec-description">
+      <h2 class="section-title">Ticket description</h2>
       <div class="field">
-        <label>Description Guidelines <span>include/avoid rules</span></label>
+        <label for="descriptionGuidelines">Rules <span>what to include or avoid</span></label>
         <textarea id="descriptionGuidelines" rows="4" placeholder="Include:&#10;- Numbered steps, imperative mood ('Click', 'Enter')&#10;- One user action per step&#10;- UI element names, error messages&#10;&#10;Avoid:&#10;- Root cause speculation&#10;- Duplicate info from summary"></textarea>
       </div>
       <div class="field">
-        <label>Extra Instructions <span>freeform</span></label>
+        <label for="extraInstructions">Anything else <span>other instructions for the AI</span></label>
         <textarea id="extraInstructions" rows="2" placeholder="e.g. Keep acceptance criteria testable. Priority reasoning should reference Impact, not repeat the bug."></textarea>
       </div>
     </div>
-  </div>
 
-  <!-- Right column: ticket structure, popup & capture -->
-  <div class="col">
-    <div class="section">
-      <div class="section-title">Ticket Sections</div>
-      <div class="section-desc">Choose which sections to include in generated tickets.</div>
-      <div class="sections-grid" id="sections-grid">
-        <!-- injected by JS -->
-      </div>
-      <div class="field" style="margin-top: 8px;">
-        <label>Custom Sections <span>type + Enter to add</span></label>
-        <div class="tag-input-wrap" id="custom-sections-wrap">
-          <input class="tag-input" id="custom-section-input" placeholder="e.g. Workaround, Related Tickets…" />
-        </div>
-      </div>
-    </div>
-
-    <div class="section">
-      <div class="section-title">Output Formatting</div>
-      <div class="section-desc">Controls how the AI writes exact values (UI element names, error messages, field values) in the generated ticket.</div>
-      <div class="format-toggle checked" id="markdown-formatting-toggle">
-        <div class="check-box">✓</div>
-        <span class="check-label">Use Markdown (**bold** / `code`) instead of "quotes" for exact values</span>
-      </div>
-    </div>
-
-    <div class="section">
-      <div class="section-title">History &amp; Insights</div>
-      <div class="section-desc">Keeps a log of generated tickets (text, page, a small thumbnail) for the Insights page. Stored only in this browser. You can clear it from the Insights page.</div>
-      <div class="format-toggle checked" id="history-toggle" role="checkbox" aria-checked="true" tabindex="0">
-        <div class="check-box">✓</div>
-        <span class="check-label">Keep a history of generated tickets</span>
-      </div>
-      <div class="field" style="margin-top: 12px;">
-        <label for="historyRetentionDays">Keep entries for <span>the newest 200 are kept either way</span></label>
-        <select id="historyRetentionDays">
-          <option value="30">30 days</option>
-          <option value="90" selected>90 days</option>
-          <option value="180">180 days</option>
-          <option value="365">1 year</option>
-          <option value="0">No time limit</option>
-        </select>
-      </div>
-    </div>
-
-    <div class="section">
-      <div class="section-title">Voice Input</div>
+    <div class="section" id="sec-voice">
+      <h2 class="section-title">Voice Input</h2>
       <div class="section-desc">Match your accent for more accurate voice typing — e.g. "English (India)" for an Indian accent.</div>
       <p class="voice-privacy"><span aria-hidden="true">🔒</span> <span>Dictation uses Chrome's built-in speech recognition, which sends your audio to Google's speech service to turn it into text. BugReporter never receives or stores the audio, only the resulting text.</span></p>
       <div class="field">
-        <label>Voice Language <span>language &amp; accent you dictate in</span></label>
+        <label for="voiceLanguage">Voice Language <span>language &amp; accent you dictate in</span></label>
         <select id="voiceLanguage" style="padding: 10px 12px; font-size: 12px;">
           <optgroup label="English">
             <option value="en-US">English (United States)</option>
@@ -610,10 +630,63 @@
         </select>
       </div>
     </div>
+  </div>
 
-    <div class="section">
-      <div class="section-title">Popup UI Fields</div>
-      <div class="section-desc">Choose which input fields and features to show in the extension popup.</div>
+  <!-- Right column: look, ticket structure, popup & capture -->
+  <div class="col">
+    <div class="section" id="sec-appearance">
+      <h2 class="section-title">Appearance</h2>
+      <div class="section-desc" id="theme-desc">Choose a theme for the popup and BugReporter's own pages. You see it here right away; Save keeps it.</div>
+      <div class="theme-grid" id="theme-grid" role="radiogroup" aria-labelledby="theme-desc">
+        <!-- injected by JS -->
+      </div>
+    </div>
+
+    <div class="section" id="sec-sections">
+      <h2 class="section-title">Ticket Sections</h2>
+      <div class="section-desc">Choose which sections to include in generated tickets.</div>
+      <div class="sections-grid" id="sections-grid">
+        <!-- injected by JS -->
+      </div>
+      <div class="field" style="margin-top: 8px;">
+        <label for="custom-section-input">Your own sections <span>press Enter after each one</span></label>
+        <div class="tag-input-wrap" id="custom-sections-wrap">
+          <input class="tag-input" id="custom-section-input" placeholder="e.g. Workaround, Related Tickets…" />
+        </div>
+      </div>
+    </div>
+
+    <div class="section" id="sec-formatting">
+      <h2 class="section-title">Output Formatting</h2>
+      <div class="section-desc">How button names, error messages and field values are written in the ticket.</div>
+      <div class="format-toggle checked" id="markdown-formatting-toggle">
+        <div class="check-box">✓</div>
+        <span class="check-label">Show them as <strong>bold</strong> and <code>code</code> instead of in "quotes"</span>
+      </div>
+    </div>
+
+    <div class="section" id="sec-history">
+      <h2 class="section-title">History &amp; Insights</h2>
+      <div class="section-desc">Keeps a log of generated tickets (text, page, a small thumbnail) for the Insights page. Stored only in this browser. See it or clear it on the <a href="history.html" target="_blank">Insights page</a>.</div>
+      <div class="format-toggle checked" id="history-toggle" role="checkbox" aria-checked="true" tabindex="0">
+        <div class="check-box">✓</div>
+        <span class="check-label">Keep a history of generated tickets</span>
+      </div>
+      <div class="field" style="margin-top: 12px;">
+        <label for="historyRetentionDays">Keep tickets for <span>up to 200 at a time; older ones are deleted</span></label>
+        <select id="historyRetentionDays">
+          <option value="30">30 days</option>
+          <option value="90" selected>90 days</option>
+          <option value="180">180 days</option>
+          <option value="365">1 year</option>
+          <option value="0">No time limit</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="section" id="sec-popup">
+      <h2 class="section-title">Popup options</h2>
+      <div class="section-desc">Choose what to show in the popup. Component and Severity also apply to batch reports.</div>
       <div class="sections-grid" style="grid-template-columns: repeat(3, 1fr);">
         <div class="section-check checked" data-field="component">
           <div class="check-box">✓</div>
@@ -630,11 +703,11 @@
       </div>
     </div>
 
-    <div class="section">
-      <div class="section-title">Capture Behavior</div>
-      <div class="section-desc">Add a countdown delay before taking a screenshot or starting a recording. Useful for setting up the screen state before capture.</div>
+    <div class="section" id="sec-delay">
+      <h2 class="section-title">Screenshot delay</h2>
+      <div class="section-desc">Wait before a screenshot or recording starts, so you have time to open a menu or hover over something.</div>
       <div class="field">
-        <label>Delay Before Capture <span>seconds to wait</span></label>
+        <label for="captureDelay">Wait for</label>
         <select id="captureDelay">
           <option value="0" selected>No delay (instant)</option>
           <option value="1">1 second</option>
@@ -645,21 +718,28 @@
       </div>
     </div>
 
-    <div class="section">
-      <div class="section-title">Video Recording Configuration</div>
-      <div class="section-desc">Configure picture-in-picture webcam overlay and recording quality settings.</div>
+    <div class="section" id="video-config-section">
+      <h2 class="section-title">Video recording</h2>
+      <div class="field">
+        <label for="recordingQuality">Quality <span>higher quality means bigger files</span></label>
+        <select id="recordingQuality">
+          <option value="480">480p (Low - Better Performance)</option>
+          <option value="720" selected>720p (Medium - Recommended)</option>
+          <option value="1080">1080p (High - Full HD)</option>
+        </select>
+      </div>
       
       <div class="sections-grid small" style="margin-bottom: 16px;">
         <div class="section-check" data-webcam="enabled" id="webcam-enabled-check">
           <div class="check-box"></div>
-          <span class="check-label">Enable Webcam PiP</span>
+          <span class="check-label">Show my webcam in the video</span>
         </div>
       </div>
 
       <div id="webcam-config" style="display: none;">
         <div class="row" style="grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px;">
           <div class="field">
-            <label>Webcam Position <span>where to show webcam</span></label>
+            <label for="webcamPosition">Webcam position</label>
             <select id="webcamPosition">
               <option value="bottom-right">Bottom Right</option>
               <option value="bottom-left">Bottom Left</option>
@@ -668,7 +748,7 @@
             </select>
           </div>
           <div class="field">
-            <label>Webcam Size <span>% of video width</span></label>
+            <label for="webcamSize">Webcam size <span>% of video width</span></label>
             <select id="webcamSize">
               <option value="10">10% (Tiny)</option>
               <option value="15">15% (Small)</option>
@@ -678,20 +758,18 @@
             </select>
           </div>
         </div>
-        
-        <div class="field">
-          <label>Recording Quality <span>higher quality = larger file size</span></label>
-          <select id="recordingQuality">
-            <option value="480">480p (Low - Better Performance)</option>
-            <option value="720" selected>720p (Medium - Recommended)</option>
-            <option value="1080">1080p (High - Full HD)</option>
-          </select>
-        </div>
       </div>
     </div>
   </div>
 
 </div>
+
+<!-- Feedback and support -->
+<nav class="support-links" aria-label="Feedback and support">
+  <a href="https://www.linkedin.com/in/sagar-bobade/" target="_blank" rel="noopener">Report an issue or request a feature</a>
+  <a href="https://chromewebstore.google.com/detail/ifiehfimgfiemenlcfgopapgjpdcpghm?utm_source=item-share-cb" target="_blank" rel="noopener">Rate Bug Reporter</a>
+  <a href="https://buymeacoffee.com/sagarbobade" target="_blank" rel="noopener">Buy me a coffee</a>
+</nav>
 
 <!-- Save bar -->
 <div class="save-bar">
@@ -700,10 +778,11 @@
     <button class="btn-import" id="btn-import" title="Import settings">⬆ Import</button>
     <input type="file" id="import-file" accept=".json" style="display: none;" />
   </div>
-  <span class="save-status" id="save-status">Unsaved changes</span>
+  <span class="save-status" id="save-status" role="status">Unsaved changes</span>
   <button class="btn-save" id="btn-save">Save Settings</button>
 </div>
 
+<script src="icons.js"></script>
 <script src="lib/ticket-utils.js"></script>
 <script src="toast.js"></script>
 <script src="settings.js"></script>

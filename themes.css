@@ -1,0 +1,333 @@
+/* themes.css — every colour, font and shape the extension's pages use.
+   Pages load this after their own <style>, so these values win.
+   "midnight" is the default look. test/themes.test.js checks that each theme
+   defines the same tokens and that its text stays readable (4.5:1).
+   To add one: a block here, an entry in THEMES in theme.js. */
+
+:root, .theme-card[data-theme="midnight"] {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface2: #334155;
+  --border: #334155;
+  --border-strong: #475569;
+  --text: #f1f5f9;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-light: #6366f1;   /* borders */
+  --accent-bright: #818cf8;  /* selected outlines, chart bars */
+  --on-accent: #ffffff;
+  --accent-text: #a5b4fc;    /* accent as text: --accent is too dark to read here */
+  --accent-text2: #c7d2fe;
+  --accent2: #7c3aed;
+  --accent2-text: #c4b5fd;
+  --success: #10b981;
+  --on-success: #000000;
+  --success-text: #6ee7b7;
+  --danger: #ef4444;
+  --danger-dark: #dc2626;
+  --on-danger: #ffffff;
+  --danger-line: #f87171;
+  --danger-text: #fca5a5;
+  --warn: #f59e0b;
+  --warn-text: #fcd34d;
+  --text-soft: #cbd5e1;
+  --check-line: #94a3b8;
+  --check-bg: rgba(232, 255, 71, 0.05);
+  --tag-bg: rgba(232, 255, 71, 0.1);
+  --tag-line: rgba(232, 255, 71, 0.3);
+  --tip-bg: #0b1220;
+  --tour-bg: #f8fafc;
+  --tour-text: #0f172a;
+  --tour-body: #334155;
+  --tour-muted: #475569;
+  --tour-accent: #4f46e5;
+  --on-tour-accent: #ffffff;
+}
+
+/* Pages set their own grey on :root, which outranks this fallback */
+html { --muted: #94a3b8; }
+
+/* ── Not colours ── */
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+  --font-label: 'SF Mono', Monaco, monospace;
+  --font-head: var(--font-ui);
+  --round: 1;      /* multiplies every corner radius; 0 = square */
+  --bw: 1px;       /* border width */
+  --radius: calc(8px * var(--round));
+}
+
+/* Names used by styles.css, batch.html and history.html (html:root outranks their :root) */
+html:root {
+  --primary: var(--accent);
+  --primary-hover: var(--accent-hover);
+  --primary-light: var(--accent-light);
+  --secondary: var(--accent2);
+  --warning: var(--warn);
+  --chart-bar: var(--accent-bright);
+  --chart-bar-hover: var(--accent-text);
+  --chart-grid: var(--border);
+  --radius-sm: calc(4px * var(--round));
+  --radius-md: calc(6px * var(--round));
+  --radius-lg: calc(8px * var(--round));
+  --radius-xl: calc(12px * var(--round));
+  --radius-full: calc(9999px * var(--round));
+}
+
+/* ── Paper: clean white, confident blue ── */
+html[data-theme="paper"], .theme-card[data-theme="paper"] {
+  --bg: #ffffff;
+  --surface: #f7f8fa;
+  --surface2: #eef0f4;
+  --border: #cfd4dd;
+  --border-strong: #aab2bf;
+  --text: #15181e;
+  --muted: #565e6c;
+  --accent: #1d5fd6;
+  --accent-hover: #174ca8;
+  --accent-light: #1d5fd6;
+  --accent-bright: #1d5fd6;
+  --on-accent: #ffffff;
+  --accent-text: #1a56c4;
+  --accent-text2: #1a56c4;
+  --accent2: #6d28d9;
+  --accent2-text: #6d28d9;
+  --success: #0b6b45;
+  --on-success: #ffffff;
+  --success-text: #0b6b45;
+  --danger: #b4232a;
+  --danger-dark: #8f1b21;
+  --on-danger: #ffffff;
+  --danger-line: #b4232a;
+  --danger-text: #b4232a;
+  --warn: #a15c00;
+  --warn-text: #854b00;
+  --text-soft: #3d4451;
+  --check-line: #6b7482;
+  --check-bg: #e4ecfb;
+  --tag-bg: #e4ecfb;
+  --tag-line: #a9c1ee;
+  --tip-bg: #ffffff;
+  --tour-bg: #ffffff;
+  --tour-text: #15181e;
+  --tour-body: #15181e;
+  --tour-muted: #565e6c;
+  --tour-accent: #1d5fd6;
+  --on-tour-accent: #ffffff;
+}
+
+/* ── Blueprint: white linework on drafting blue ── */
+html[data-theme="blueprint"], .theme-card[data-theme="blueprint"] {
+  --bg: #123a6b;
+  --surface: #0f3260;
+  --surface2: #1a477f;
+  --border: #7fa6d6;
+  --border-strong: #a9c6e8;
+  --text: #ffffff;
+  --muted: #c9dcf3;
+  --accent: #ffffff;
+  --accent-hover: #d3e4f8;
+  --accent-light: #ffffff;
+  --accent-bright: #a9dcff;
+  --on-accent: #0f3260;
+  --accent-text: #a9dcff;
+  --accent-text2: #d4edff;
+  --accent2: #a9dcff;
+  --accent2-text: #a9dcff;
+  --success: #a4f0c6;
+  --on-success: #0b2a4f;
+  --success-text: #a4f0c6;
+  --danger: #ffc9c4;
+  --danger-dark: #ffded9;
+  --on-danger: #4a0f0b;
+  --danger-line: #ffc9c4;
+  --danger-text: #ffc9c4;
+  --warn: #ffdf8a;
+  --warn-text: #ffdf8a;
+  --text-soft: #dce9f8;
+  --check-line: #c9dcf3;
+  --check-bg: #24558f;
+  --tag-bg: #24558f;
+  --tag-line: #7fa6d6;
+  --tip-bg: #0b274c;
+  --tour-bg: #0f3260;
+  --tour-text: #ffffff;
+  --tour-body: #ffffff;
+  --tour-muted: #c9dcf3;
+  --tour-accent: #ffffff;
+  --on-tour-accent: #0f3260;
+}
+
+/* ── Terminal: phosphor green on black ── */
+html[data-theme="terminal"], .theme-card[data-theme="terminal"] {
+  --bg: #050805;
+  --surface: #0a100a;
+  --surface2: #0f1a10;
+  --border: #2c6b39;
+  --border-strong: #3f8d4f;
+  --text: #c8f7d0;
+  --muted: #7fc48d;
+  --accent: #3ddc62;
+  --accent-hover: #74f08f;
+  --accent-light: #3ddc62;
+  --accent-bright: #3ddc62;
+  --on-accent: #031006;
+  --accent-text: #5cf07e;
+  --accent-text2: #a6f7b8;
+  --accent2: #3ddc62;
+  --accent2-text: #5cf07e;
+  --success: #5cf07e;
+  --on-success: #031006;
+  --success-text: #5cf07e;
+  --danger: #ff8a80;
+  --danger-dark: #ffaca5;
+  --on-danger: #2b0603;
+  --danger-line: #ff8a80;
+  --danger-text: #ff8a80;
+  --warn: #ffd75e;
+  --warn-text: #ffd75e;
+  --text-soft: #a5dfb0;
+  --check-line: #7fc48d;
+  --check-bg: #12301a;
+  --tag-bg: #12301a;
+  --tag-line: #2c6b39;
+  --tip-bg: #000000;
+  --tour-bg: #0a100a;
+  --tour-text: #c8f7d0;
+  --tour-body: #c8f7d0;
+  --tour-muted: #7fc48d;
+  --tour-accent: #3ddc62;
+  --on-tour-accent: #031006;
+}
+
+/* ── Poster: black outlines, hard shadows, one loud red ── */
+html[data-theme="poster"], .theme-card[data-theme="poster"] {
+  --bg: #f2f2f2;
+  --surface: #ffffff;
+  --surface2: #ffffff;
+  --border: #000000;
+  --border-strong: #000000;
+  --text: #000000;
+  --muted: #404040;
+  --accent: #d7263d;
+  --accent-hover: #a91d30;
+  --accent-light: #d7263d;
+  --accent-bright: #d7263d;
+  --on-accent: #ffffff;
+  --accent-text: #c01c33;
+  --accent-text2: #c01c33;
+  --accent2: #000000;
+  --accent2-text: #000000;
+  --success: #0a6b3a;
+  --on-success: #ffffff;
+  --success-text: #0a6b3a;
+  --danger: #b3142a;
+  --danger-dark: #8a0f20;
+  --on-danger: #ffffff;
+  --danger-line: #b3142a;
+  --danger-text: #b3142a;
+  --warn: #8a4b00;
+  --warn-text: #7a4200;
+  --text-soft: #262626;
+  --check-line: #000000;
+  --check-bg: #fbe3e6;
+  --tag-bg: #fbe3e6;
+  --tag-line: #000000;
+  --tip-bg: #ffffff;
+  --tour-bg: #ffffff;
+  --tour-text: #000000;
+  --tour-body: #000000;
+  --tour-muted: #404040;
+  --tour-accent: #d7263d;
+  --on-tour-accent: #ffffff;
+}
+
+/* ── Ember: warm charcoal, glowing orange ── */
+html[data-theme="ember"], .theme-card[data-theme="ember"] {
+  --bg: #1d1512;
+  --surface: #2a1e19;
+  --surface2: #3a2a23;
+  --border: #5f463a;
+  --border-strong: #82614f;
+  --text: #fbeee6;
+  --muted: #d4b5a4;
+  --accent: #ff8a3d;
+  --accent-hover: #ffa56a;
+  --accent-light: #ff8a3d;
+  --accent-bright: #ff8a3d;
+  --on-accent: #2a1204;
+  --accent-text: #ffab73;
+  --accent-text2: #ffcba8;
+  --accent2: #ffab73;
+  --accent2-text: #ffab73;
+  --success: #a8d98a;
+  --on-success: #16260b;
+  --success-text: #a8d98a;
+  --danger: #ffa39a;
+  --danger-dark: #ffc0ba;
+  --on-danger: #3a0d08;
+  --danger-line: #ffa39a;
+  --danger-text: #ffa39a;
+  --warn: #ffd27a;
+  --warn-text: #ffd27a;
+  --text-soft: #ecd5c8;
+  --check-line: #d4b5a4;
+  --check-bg: #4b3021;
+  --tag-bg: #4b3021;
+  --tag-line: #82614f;
+  --tip-bg: #140e0b;
+  --tour-bg: #2a1e19;
+  --tour-text: #fbeee6;
+  --tour-body: #fbeee6;
+  --tour-muted: #d4b5a4;
+  --tour-accent: #ff8a3d;
+  --on-tour-accent: #2a1204;
+}
+
+/* ── Shape, type and texture ── */
+html[data-theme]:not([data-theme="midnight"]) {
+  --text-muted: var(--muted);
+  --text-subtle: var(--muted);
+  --surface-hover: var(--surface2);
+  --border-light: var(--border-strong);
+  --font-label: var(--font-ui);
+}
+html[data-theme="paper"], html[data-theme="poster"] { color-scheme: light; }
+html[data-theme="blueprint"], html[data-theme="terminal"], html[data-theme="ember"] { color-scheme: dark; }
+
+html[data-theme="blueprint"], html[data-theme="terminal"] {
+  --font-ui: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --round: 0;
+}
+html[data-theme="blueprint"] body {
+  background-image: linear-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+html[data-theme="poster"] {
+  --font-ui: 'Helvetica Neue', Arial, sans-serif;
+  --font-head: 'Arial Black', 'Helvetica Neue', Arial, sans-serif;
+  --round: 0;
+  --bw: 2px;
+}
+html[data-theme="poster"] :is(.btn, .btn-capture, .btn-generate, .btn-regenerate, .btn-reset, .btn-save, .dialog-btn):not(.btn-ghost, :disabled) { box-shadow: 3px 3px 0 #000; }
+html[data-theme="poster"] :is(.btn-primary, .btn-generate, .btn-regenerate, .btn-reset, .btn-save, .btn.primary) { border: 2px solid #000; }
+
+html[data-theme="ember"] { --round: 1.25; }
+
+/* White fields on Paper's grey cards */
+html[data-theme="paper"] :is(input:not(.tag-input, [type="checkbox"], [type="radio"]), textarea, select, .tag-input-wrap) { background-color: #ffffff; }
+
+html[data-theme]:not([data-theme="midnight"]) :is(h1, h2, h3) { font-family: var(--font-head); }
+html[data-theme]:not([data-theme="midnight"]) :is(button, input, select, textarea) { font-family: var(--font-ui); }
+html[data-theme]:not([data-theme="midnight"]) .tour-card { border: var(--bw) solid var(--tour-muted); }
+
+/* Console fonts are wider: keep the popup's name and status on one line */
+html:is([data-theme="blueprint"], [data-theme="terminal"]) .header-brand h1 { font-size: 13px; letter-spacing: -0.03em; }
+html:is([data-theme="blueprint"], [data-theme="terminal"]) .auth-badge { padding-left: 6px; padding-right: 6px; letter-spacing: -0.04em; }
+
+/* The white swatch needs an outline on a light toolbar */
+html:is([data-theme="paper"], [data-theme="poster"]) .swatch:not([aria-checked="true"]) { box-shadow: 0 0 0 1px var(--muted); }
+
+/* Number and edit badges sit on screenshots, so they need a darker backing on light themes */
+html[data-theme]:not([data-theme="midnight"]) .screenshot-thumb :is(.thumb-num, .thumb-edit) { background: rgba(0, 0, 0, 0.82); }

@@ -670,7 +670,7 @@ function showCompletedState() {
       const statusEl = document.getElementById('trim-status');
       if (statusEl) {
         statusEl.textContent = 'Initializing trimming...';
-        statusEl.style.color = '#10b981';
+        statusEl.style.color = 'var(--success)';
       }
       
       initVideoTrimming();
@@ -693,7 +693,7 @@ function showCompletedState() {
       const statusEl = document.getElementById('trim-status');
       if (statusEl) {
         statusEl.textContent = 'Video loaded successfully!';
-        statusEl.style.color = '#10b981';
+        statusEl.style.color = 'var(--success)';
       }
       initTrimming();
     } else if (attempts >= 10) {
@@ -702,7 +702,7 @@ function showCompletedState() {
       const statusEl = document.getElementById('trim-status');
       if (statusEl) {
         statusEl.textContent = 'Please wait while video metadata loads...';
-        statusEl.style.color = '#ef4444';
+        statusEl.style.color = 'var(--danger)';
       }
     }
   }, 500);
@@ -909,7 +909,7 @@ function initVideoTrimming() {
   const statusEl = document.getElementById('trim-status');
   if (statusEl && statusEl.textContent.includes('Unable to load')) {
     statusEl.textContent = `Ready to trim! Video duration: ${formatTime(trimState.duration)}`;
-    statusEl.style.color = '#10b981';
+    statusEl.style.color = 'var(--success)';
   }
   
   // Enable controls
@@ -932,13 +932,13 @@ function updateTrimStatus() {
     // Only show waiting message if we're not in an error state
     if (!statusEl.textContent.includes('Unable to load')) {
       statusEl.textContent = 'Waiting for video to load...';
-      statusEl.style.color = '#fbbf24';
+      statusEl.style.color = 'var(--warn-text)';
     }
     console.log('Trim status: waiting for video');
   } else {
     // Video is ready - clear any previous messages
     statusEl.textContent = `Ready to trim! Video duration: ${formatTime(trimState.duration)}`;
-    statusEl.style.color = '#10b981';
+    statusEl.style.color = 'var(--success)';
     statusEl.style.fontWeight = 'normal';
     console.log('Trim status: ready, duration:', trimState.duration);
   }
@@ -974,7 +974,7 @@ function createTrimUI() {
       <button class="trim-btn reset" id="trim-reset-btn">Reset</button>
       <button class="trim-btn apply" id="trim-apply-btn">Apply Trim</button>
     </div>
-    <div id="trim-status" style="text-align: center; margin-top: 8px; font-size: 12px; color: #94a3b8;">
+    <div id="trim-status" style="text-align: center; margin-top: 8px; font-size: 12px; color: var(--muted);">
       Loading video metadata...
     </div>
   `;
@@ -987,9 +987,9 @@ function createTrimUI() {
       .trim-section {
         margin: 16px 0;
         padding: 16px;
-        background: rgba(255, 255, 255, 0.05);
-        border-radius: 8px;
-        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: color-mix(in srgb, var(--text) 5%, transparent);
+        border-radius: calc(8px * var(--round));
+        border: var(--bw) solid color-mix(in srgb, var(--text) 10%, transparent);
       }
       .trim-header {
         display: flex;
@@ -1000,13 +1000,13 @@ function createTrimUI() {
       .trim-title {
         font-size: 14px;
         font-weight: 600;
-        color: #f1f5f9;
+        color: var(--text);
       }
       .trim-info {
         display: flex;
         gap: 16px;
         font-size: 12px;
-        color: #94a3b8;
+        color: var(--muted);
       }
       .trim-timeline-container {
         margin: 12px 0;
@@ -1014,8 +1014,8 @@ function createTrimUI() {
       .trim-timeline {
         position: relative;
         height: 40px;
-        background: rgba(255, 255, 255, 0.1);
-        border-radius: 4px;
+        background: color-mix(in srgb, var(--text) 10%, transparent);
+        border-radius: calc(4px * var(--round));
         cursor: pointer;
       }
       .timeline-track {
@@ -1024,7 +1024,7 @@ function createTrimUI() {
         left: 0;
         right: 0;
         height: 4px;
-        background: rgba(255, 255, 255, 0.2);
+        background: color-mix(in srgb, var(--text) 20%, transparent);
         transform: translateY(-50%);
         border-radius: 2px;
       }
@@ -1032,9 +1032,9 @@ function createTrimUI() {
         position: absolute;
         top: 50%;
         height: 8px;
-        background: #4f46e5;
+        background: var(--accent);
         transform: translateY(-50%);
-        border-radius: 4px;
+        border-radius: calc(4px * var(--round));
         pointer-events: none;
       }
       .trim-handle {
@@ -1042,8 +1042,8 @@ function createTrimUI() {
         top: 50%;
         width: 20px;
         height: 20px;
-        background: #4f46e5;
-        border: 2px solid #fff;
+        background: var(--accent);
+        border: 2px solid var(--on-accent);
         border-radius: 50%;
         transform: translate(-50%, -50%);
         cursor: ew-resize;
@@ -1051,16 +1051,15 @@ function createTrimUI() {
         align-items: center;
         justify-content: center;
         font-size: 10px;
-        color: #fff;
+        color: var(--on-accent);
         user-select: none;
         z-index: 10;
       }
       .trim-handle:hover {
-        background: #4338ca;
-        transform: translate(-50%, -50%) scale(1.1);
-      }
+        background: var(--accent-hover);
+        transform: translate(-50%, -50%) scale(1.1); color: var(--on-accent); }
       .trim-handle.dragging {
-        background: #6366f1;
+        background: var(--accent-light);
         transform: translate(-50%, -50%) scale(1.2);
       }
       .trim-actions {
@@ -1070,24 +1069,23 @@ function createTrimUI() {
       }
       .trim-btn {
         padding: 6px 12px;
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        border-radius: 4px;
-        background: rgba(255, 255, 255, 0.1);
-        color: #f1f5f9;
+        border: var(--bw) solid color-mix(in srgb, var(--text) 20%, transparent);
+        border-radius: calc(4px * var(--round));
+        background: color-mix(in srgb, var(--text) 10%, transparent);
+        color: var(--text);
         cursor: pointer;
         font-size: 12px;
         transition: all 0.2s;
       }
       .trim-btn:hover {
-        background: rgba(255, 255, 255, 0.2);
+        background: color-mix(in srgb, var(--text) 20%, transparent);
       }
       .trim-btn.apply {
-        background: #4f46e5;
-        border-color: #4f46e5;
+        background: var(--accent);
+        border-color: var(--accent);
       }
       .trim-btn.apply:hover {
-        background: #4338ca;
-      }
+        background: var(--accent-hover); color: var(--on-accent); }
       .trim-btn:disabled {
         opacity: 0.5;
         cursor: not-allowed;
@@ -1203,8 +1201,8 @@ function setupTrimEventListeners() {
     // Reset visual state
     const trimSection = document.querySelector('.trim-section');
     if (trimSection) {
-      trimSection.style.borderColor = 'rgba(255, 255, 255, 0.1)';
-      trimSection.style.backgroundColor = 'rgba(255, 255, 255, 0.05)';
+      trimSection.style.borderColor = 'color-mix(in srgb, var(--text) 10%, transparent)';
+      trimSection.style.backgroundColor = 'color-mix(in srgb, var(--text) 5%, transparent)';
     }
     
     // Reset status
@@ -1214,8 +1212,8 @@ function setupTrimEventListeners() {
     const applyBtn = document.getElementById('trim-apply-btn');
     if (applyBtn) {
       applyBtn.textContent = 'Apply Trim';
-      applyBtn.style.backgroundColor = '#4f46e5';
-      applyBtn.style.borderColor = '#4f46e5';
+      applyBtn.style.backgroundColor = 'var(--accent)';
+      applyBtn.style.borderColor = 'var(--accent)';
       applyBtn.disabled = false;
     }
     
@@ -1367,15 +1365,15 @@ async function applyTrim() {
     // Update trim section to show applied state
     const trimSection = document.querySelector('.trim-section');
     if (trimSection) {
-      trimSection.style.borderColor = '#10b981';
-      trimSection.style.backgroundColor = 'rgba(16, 185, 129, 0.1)';
+      trimSection.style.borderColor = 'var(--success)';
+      trimSection.style.backgroundColor = 'color-mix(in srgb, var(--success) 10%, transparent)';
     }
     
     // Update status to show trim applied
     const statusEl = document.getElementById('trim-status');
     if (statusEl) {
       statusEl.textContent = `✅ Trim Applied: ${formatTime(trimState.startTime)} to ${formatTime(trimState.endTime)} (${trimmedDurationText})`;
-      statusEl.style.color = '#10b981';
+      statusEl.style.color = 'var(--success)';
       statusEl.style.fontWeight = 'bold';
     }
     
@@ -1383,8 +1381,8 @@ async function applyTrim() {
     const applyBtn = document.getElementById('trim-apply-btn');
     if (applyBtn) {
       applyBtn.textContent = '✅ Trim Applied';
-      applyBtn.style.backgroundColor = '#10b981';
-      applyBtn.style.borderColor = '#10b981';
+      applyBtn.style.backgroundColor = 'var(--success)';
+      applyBtn.style.borderColor = 'var(--success)';
     }
     
     // Update the video player to show trimmed section and loop it
@@ -1418,8 +1416,8 @@ async function applyTrim() {
       }
       
       // Style the info text to make trim info stand out
-      infoElement.style.background = 'rgba(16, 185, 129, 0.1)';
-      infoElement.style.border = '1px solid #10b981';
+      infoElement.style.background = 'color-mix(in srgb, var(--success) 10%, transparent)';
+      infoElement.style.border = '1px solid var(--success)';
       infoElement.style.borderRadius = '4px';
       infoElement.style.padding = '8px';
       

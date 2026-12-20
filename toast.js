@@ -5,16 +5,21 @@
  * @param {string} message - The message to display
  * @param {string} type - Type of toast: 'success', 'error', 'info', 'warning'
  * @param {number} duration - Duration in milliseconds (default: 3000)
+ * @param {{label: string, onClick: Function}} [action] - Optional button, e.g. Undo
+ * @returns {HTMLElement} the toast; call toast.dismiss() to close it early
  */
-function showToast(message, type = 'info', duration = 3000) {
+function showToast(message, type = 'info', duration = 3000, action = null) {
   // Create toast container if it doesn't exist
   let container = document.getElementById('toast-container');
   if (!container) {
     container = document.createElement('div');
     container.id = 'toast-container';
     container.className = 'toast-container';
+    container.setAttribute('role', 'status'); // read out by screen readers
     document.body.appendChild(container);
   }
+
+  let timer = null;
 
   // Create toast element
   const toast = document.createElement('div');
@@ -39,6 +44,15 @@ function showToast(message, type = 'info', duration = 3000) {
   // Text only — messages can include API error text, which must never be parsed as HTML.
   toast.querySelector('.toast-message').textContent = String(message);
 
+  if (action) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'toast-action';
+    button.textContent = action.label;
+    button.addEventListener('click', () => { closeToast(); action.onClick(); });
+    toast.querySelector('.toast-message').after(button);
+  }
+
   // Add to container
   container.appendChild(toast);
 
@@ -49,7 +63,8 @@ function showToast(message, type = 'info', duration = 3000) {
 
   // Close button handler
   const closeBtn = toast.querySelector('.toast-close');
-  const closeToast = () => {
+  function closeToast() {
+    clearTimeout(timer);
     toast.classList.remove('toast-show');
     toast.classList.add('toast-hide');
     setTimeout(() => {
@@ -57,13 +72,20 @@ function showToast(message, type = 'info', duration = 3000) {
         container.removeChild(toast);
       }
     }, 300);
-  };
+  }
+  toast.dismiss = closeToast;
   
   closeBtn.addEventListener('click', closeToast);
 
-  // Auto-dismiss after duration
+  // Auto-dismiss after duration, but not while someone is reading or using it
   if (duration > 0) {
-    setTimeout(closeToast, duration);
+    const start = () => { clearTimeout(timer); timer = setTimeout(closeToast, duration); };
+    const pause = () => clearTimeout(timer);
+    toast.addEventListener('mouseenter', pause);
+    toast.addEventListener('mouseleave', start);
+    toast.addEventListener('focusin', pause);
+    toast.addEventListener('focusout', start);
+    start();
   }
 
   return toast;
@@ -87,10 +109,10 @@ const toastStyles = `
     align-items: center;
     gap: 10px;
     padding: 12px 16px;
-    background: var(--surface, #1c1c22);
-    border: 1px solid var(--border, #2a2a33);
+    background: var(--surface);
+    border: var(--bw) solid var(--border);
     border-radius: var(--radius, 8px);
-    color: var(--text, #f0f0f5);
+    color: var(--text);
     font-family: 'Syne', -apple-system, BlinkMacSystemFont, sans-serif;
     font-size: 13px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
@@ -123,9 +145,27 @@ const toastStyles = `
 
   .toast-message {
     flex: 1;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.5;
+  }
+
+  .toast-action {
+    flex-shrink: 0;
+    min-height: 28px;
+    padding: 4px 12px;
+    border: var(--bw) solid var(--accent-text);
+    border-radius: calc(6px * var(--round));
+    background: transparent;
+    color: var(--accent-text2);
+    font: 600 12px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+    cursor: pointer;
+  }
+
+  .toast-action:hover,
+  .toast-action:focus-visible {
+    background: var(--accent);
+    color: var(--on-accent);
+    outline: none;
   }
 
   .toast-close {
@@ -134,7 +174,7 @@ const toastStyles = `
     border: none;
     padding: 0;
     cursor: pointer;
-    color: var(--muted, #6b6b7a);
+    color: var(--muted);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -147,39 +187,39 @@ const toastStyles = `
   }
 
   .toast-success {
-    border-color: var(--success, #4ade80);
-    background: linear-gradient(135deg, rgba(74, 222, 128, 0.08) 0%, var(--surface, #1c1c22) 100%);
+    border-color: var(--success);
+    background: linear-gradient(135deg, rgba(74, 222, 128, 0.08) 0%, transparent 100%), var(--surface);
   }
 
   .toast-success .toast-icon {
-    color: var(--success, #4ade80);
+    color: var(--success);
   }
 
   .toast-error {
-    border-color: var(--danger, #f87171);
-    background: linear-gradient(135deg, rgba(248, 113, 113, 0.08) 0%, var(--surface, #1c1c22) 100%);
+    border-color: var(--danger);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--danger) 8%, transparent) 0%, transparent 100%), var(--surface);
   }
 
   .toast-error .toast-icon {
-    color: var(--danger, #f87171);
+    color: var(--danger);
   }
 
   .toast-warning {
-    border-color: var(--warning, #fbbf24);
-    background: linear-gradient(135deg, rgba(251, 191, 36, 0.08) 0%, var(--surface, #1c1c22) 100%);
+    border-color: var(--warning);
+    background: linear-gradient(135deg, rgba(251, 191, 36, 0.08) 0%, transparent 100%), var(--surface);
   }
 
   .toast-warning .toast-icon {
-    color: var(--warning, #fbbf24);
+    color: var(--warning);
   }
 
   .toast-info {
-    border-color: var(--accent, #e8ff47);
-    background: linear-gradient(135deg, rgba(232, 255, 71, 0.05) 0%, var(--surface, #1c1c22) 100%);
+    border-color: var(--accent-bright);
+    background: linear-gradient(135deg, rgba(129, 140, 248, 0.12) 0%, transparent 100%), var(--surface);
   }
 
   .toast-info .toast-icon {
-    color: var(--accent, #e8ff47);
+    color: var(--accent-text);
   }
 
   @media (max-width: 640px) {

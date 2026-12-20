@@ -299,6 +299,19 @@ test("SPLIT_ISSUES reports unparseable replies", async () => {
   assert.match(res.error, /wasn't a list/);
 });
 
+test("CANCEL_REQUEST stops a running SPLIT_ISSUES", async () => {
+  let started;
+  const fetching = new Promise((r) => { started = r; });
+  const bg = loadBackground({ storage: settings(), fetch: (url, init) => new Promise((_, reject) => {
+    init.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+    started();
+  }) });
+  const split = bg.send({ type: "SPLIT_ISSUES", requestId: "s1", text: "- a" });
+  await fetching;
+  assert.equal(plain(await bg.send({ type: "CANCEL_REQUEST", requestId: "s1" })).ok, true);
+  assert.deepEqual(plain(await split), { ok: false, cancelled: true });
+});
+
 test("GENERATE_BATCH_TICKET returns the ticket and records a batch history entry", async () => {
   const bg = loadBackground({ storage: settings(), fetch: async () => anthropicOk("## Summary\nBatch one") });
   const res = plain(await bg.send({ type: "GENERATE_BATCH_TICKET", jobId: "j1",
@@ -385,4 +398,14 @@ test("a failed refine is an error, not a cancellation", async () => {
   assert.equal(r.ok, false);
   assert.equal(r.cancelled, undefined);
   assert.match(r.error, /rate limited/);
+});
+
+test("HISTORY_SET_TICKET keeps history in step with a hand-edited ticket", async () => {
+  const bg = loadBackground({ storage: { bugReporterHistory: [{ id: "h1", createdAt: Date.now(), ticket: "## Summary\nOld", summary: "Old", tokens: 7 }] } });
+  assert.deepEqual(plain(await bg.send({ type: "HISTORY_SET_TICKET", id: "h1", ticket: "## Summary\nEdited" })), { ok: true });
+  const [e] = plain(bg.store.bugReporterHistory);
+  assert.equal(e.ticket, "## Summary\nEdited");
+  assert.equal(e.summary, "Edited");
+  assert.equal(e.tokens, 7);
+  assert.deepEqual(plain(await bg.send({ type: "HISTORY_SET_TICKET", id: "gone", ticket: "x" })), { ok: false });
 });
