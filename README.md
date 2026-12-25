@@ -16,7 +16,7 @@ A Chrome extension (Manifest V3) that turns screenshots, notes, voice and screen
 - **Insights & history:** the 📊 icon in the popup opens a page with the tickets you've generated (searchable, with thumbnails), how many were copied, tickets per day, top sites, severity and component breakdowns. Stored only in your browser; you can clear it or turn it off in Settings.
 - **Refine with AI:** chat with the AI to tweak the ticket ("make it shorter", "add a step for login").
 - **Rich copy:** copies the ticket as formatted HTML plus the screenshots (several screenshots are combined into one image), ready to paste into Jira, Linear and similar tools.
-- **Quick tour:** a short walkthrough opens the first time you use the popup. Replay it anytime from the **?** icon.
+- **Quick tour:** a short walkthrough opens the first time you use the popup, and again next time if you close the popup before finishing it. Replay it anytime from the **?** icon.
 - **Keyboard shortcuts:** capture screenshots and toggle voice notes without opening the popup.
 - **Configurable output:** choose which sections appear, add custom sections, product context, tech stack and summary/description writing rules. Settings can be exported and imported as JSON.
 - **Themes:** Midnight (the default), Paper, Blueprint, Terminal, Poster and Ember. Pick one under Settings → Appearance; it applies to the popup and BugReporter's own pages.
@@ -51,7 +51,7 @@ There's no build step. The extension is plain JavaScript.
 
 3. Click **Test**, then **Save Settings**. Test uses the same model as generation, so a pass means both the key and the model ID work. The popup badge changes to "⬤ connected".
 
-On first install, default settings are loaded from `setting-data.json`. API keys always start empty.
+On first install, default settings are loaded from `setting-data.json`. API keys always start empty. When an update changes the default ticket title or description rules, settings you never edited move to the new defaults; anything you changed is kept.
 
 > 🔒 Your key stays on this device. See [Privacy](#-privacy) below.
 
@@ -143,8 +143,9 @@ lib/ticket-utils.js        Pure helpers shared by the service worker, popup and 
                            parsing, Markdown→HTML
 lib/dom-utils.js           Browser helpers shared by the popup, batch and history pages
                            (PNG conversion, thumbnails, rich clipboard, page environment, CSV download)
-lib/gif.js, gif.worker.js  Vendored gif.js encoder
+lib/gif.js, gif.worker.js  Vendored gif.js encoder (version and checksums in lib/VENDORED.md)
 test/                      Unit tests (Node's built-in test runner)
+scripts/build-zip.mjs      Release build for the Chrome Web Store (npm run build)
 icons/                     Extension icons
 knowledge.md               Detailed internals: data flow, storage keys, messages, known issues
 ```
@@ -163,6 +164,14 @@ See **[knowledge.md](knowledge.md)** for architecture, storage keys, message typ
   - GIF offscreen document: `chrome://inspect/#other`
 - To change default models, edit `DEFAULT_MODELS` in `lib/ticket-utils.js`. Request bodies are built by `buildProviderRequest` in the same file. The prompt is `buildPrompt` in `background.js`.
 
+### Release build
+
+```
+npm run build
+```
+
+Builds `dist/bug-reporter-<version>.zip` for the Chrome Web Store from committed files only. It refuses to run with uncommitted changes, leaves out tests and docs, checks that every file the extension loads is included, scans for API keys, runs the tests, and writes a `.sha256` checksum next to the zip.
+
 ### Tests
 
 ```
@@ -170,6 +179,12 @@ npm test
 ```
 
 Needs Node 20 or newer, with no dependencies to install. The tests cover the shared helpers in `lib/ticket-utils.js` and the service worker: `background.js` is loaded into a sandbox with a fake `chrome` API and a mocked `fetch`, so no API key or network is used. UI pages (popup, settings, annotator) are not unit-tested; check them by loading the unpacked extension.
+
+## 🛡️ Security
+
+Found a security problem? Please report it privately, as described in [SECURITY.md](SECURITY.md).
+
+---
 
 ## 💬 Feedback and support
 
@@ -190,3 +205,9 @@ These links are also in the popup's **?** menu and at the bottom of Settings.
 | Restricted pages | Capture, recording and voice don't work on `chrome://` or extension pages |
 | Voice accuracy | Uses Chrome's built-in speech recognition, so pick your accent under Settings → Voice Language |
 | API rate limits | Depend on your provider plan |
+
+---
+
+## 📄 License
+
+[MIT](LICENSE) © 2026 Sagar Bobade

@@ -3,12 +3,13 @@
   "voiceLanguage": "en-US",
   "domainContext": "",
   "techStack": "",
-  "summaryFormat": "[Module]: [Feature/Component]: [Issue description]",
-  "summaryGuidelines": "Include:\n1. Keep it self-explanatory (understandable without context).\n2. Use present tense.\n3. Try hard for a simplest form.\n4. Clearly describe what is wrong, not how to fix it.\n5. Mention condition/context if needed.\n6. Short, clear, self-explanatory description.\n\nAvoid:\n1. Avoid vague words like issue, problem, bug.",
-  "descriptionGuidelines": "Include :\nSteps to reproduce -\n•Use action-based steps\n•Start with navigation\n•Keep concise, no unnecessary steps\n•Use “Navigate”, “Click”, “Enter”, “Observe” like keywords\nExpected Result -\n•Describe correct system behavior\n•Keep it clear and direct\nActual Result -\n•Describe what is happening incorrectly\n•Avoid assumptions\nBusiness/UX Impact -\n•Impactful sentence \n•User confusion\n•Data inconsistency\n•Workflow disruption\n•UX inconsistency",
-  "extraInstructions": "Avoid\n•Vague summaries\n•Mixing multiple issues in one ticket\n•Long paragraphs in steps\n•Technical assumptions (unless confirmed)\n•Avoid Words like: something, issue, not working properly\n•Avoid long explanations",
+  "summaryFormat": "[Page or area]: [what's wrong] [when it happens]",
+  "summaryGuidelines": "- Under 80 characters, no full stop at the end.\n- Describe the symptom the user sees, not the cause or the fix.\n- Name the exact UI element (button, field, message).\n- Add the condition only if the bug depends on it, e.g. \"on mobile\", \"after saving twice\".\n- Avoid vague words: issue, problem, bug, not working, error occurs.\n- Example: Checkout: Coupon discount disappears after removing an item",
+  "descriptionGuidelines": "Steps to Reproduce:\n- Start from the page, plus any precondition (user role, test data).\n- One action per step: Navigate, Click, Enter, Select.\n- Show the exact values entered.\n- End on the step that shows the bug. No \"Observe\" or \"Verify\" steps.\n\nExpected Behavior:\n- One sentence: what should happen.\n\nActual Behavior:\n- What happens instead, about the same thing as Expected.\n- Quote any visible error message exactly.\n\nImpact:\n- One sentence: who is affected and how.\n- Only claim what the notes or screenshots support.",
+  "extraInstructions": "- One bug per ticket.\n- Don't guess causes or technical details unless the notes state them.",
   "enabledSections": [
     "summary",
+    "environment",
     "steps",
     "expected",
     "actual",
@@ -22,7 +23,6 @@
   "webcamSize": 20,
   "recordingQuality": 720,
   "captureDelay": 0,
-  "exportedAt": "2026-04-12T09:15:50.572Z",
-  "version": "1.2",
+  "version": "1.8.1",
   "modelOverrides": {}
 }

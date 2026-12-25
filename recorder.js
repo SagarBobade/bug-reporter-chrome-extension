@@ -641,7 +641,12 @@ function showCompletedState() {
   subtitle.textContent = "Recording complete! Review and trim if needed.";
 
   if (transcript) {
-    info.innerHTML = `<strong>Voice transcript:</strong> "${transcript.substring(0, 100)}${transcript.length > 100 ? '...' : ''}"<br><br>Transcript will be added to notes. Download video for attachment.`;
+    // Built as text: the transcript is whatever was said and must never be parsed as HTML
+    const label = document.createElement("strong");
+    label.textContent = "Voice transcript:";
+    info.replaceChildren(label, ` "${transcript.substring(0, 100)}${transcript.length > 100 ? "..." : ""}"`,
+      document.createElement("br"), document.createElement("br"),
+      "Transcript will be added to notes. Download video for attachment.");
   } else {
     info.textContent = "Review your recording. Use trimming controls to cut unwanted parts.";
   }

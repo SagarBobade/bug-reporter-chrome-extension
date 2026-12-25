@@ -1,8 +1,10 @@
 {
   "name": "bug-reporter",
   "private": true,
-  "description": "BugReporter Chrome extension. No build step; this file only runs the unit tests.",
+  "description": "BugReporter Chrome extension. No build step: this file runs the unit tests and the release script.",
   "scripts": {
-    "test": "node --test --test-timeout=10000 \"test/*.test.js\""
-  }
+    "test": "node --test --test-timeout=10000 \"test/*.test.js\"",
+    "build": "node scripts/build-zip.mjs"
+  },
+  "license": "MIT"
 }

@@ -34,6 +34,7 @@ function createChromeStub(initialStorage = {}) {
       onMessage: { addListener: (fn) => listeners.message.push(fn) },
       sendMessage: (msg) => { sent.push(msg); return Promise.resolve(); },
       getPlatformInfo: (cb) => cb && cb({}),
+      id: "test",
       getURL: (p) => `chrome-extension://test/${p}`,
       getContexts: async () => [],
       lastError: undefined,
@@ -78,11 +79,12 @@ function loadBackground({ storage = {}, fetch } = {}) {
   vm.runInContext(code, context, { filename: "background.js" });
 
   // Sends a runtime message to the background listener and resolves its response.
-  function send(msg) {
+  // By default it comes from the popup; pass a sender to act as a content script.
+  function send(msg, sender = { id: "test", url: "chrome-extension://test/popup.html" }) {
     return new Promise((resolve) => {
       let async = false;
       for (const fn of stub.listeners.message) {
-        const r = fn(msg, {}, resolve);
+        const r = fn(msg, sender, resolve);
         if (r === true) async = true;
       }
       if (!async) resolve(undefined);
@@ -94,6 +96,7 @@ function loadBackground({ storage = {}, fetch } = {}) {
     run: (src) => vm.runInContext(src, context),
     store: stub.store,
     sent: stub.sent,
+    listeners: stub.listeners,
     send,
   };
 }

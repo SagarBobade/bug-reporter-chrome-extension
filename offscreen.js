@@ -2,7 +2,10 @@
 
 console.log("[Offscreen] Script loaded and ready");
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // Only the service worker drives this document. Content scripts in websites
+  // can message it too, so anything not from the extension itself is ignored.
+  if (sender?.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(""))) return false;
   const messageReceivedTime = Date.now();
   console.log("[Offscreen] Received message:", msg.type, "at", messageReceivedTime);
   

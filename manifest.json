@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BugReporter — Ticket Generator",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "Capture, annotate, and record bugs with voice notes, then generate copy-paste-ready tickets using AI model.",
   "permissions": [
     "activeTab",
@@ -58,11 +58,5 @@
       },
       "description": "Toggle microphone recording"
     }
-  },
-  "web_accessible_resources": [
-    {
-      "resources": ["recording-controls.js", "gif-recording-controls.js"],
-      "matches": ["<all_urls>"]
-    }
-  ]
+  }
 }

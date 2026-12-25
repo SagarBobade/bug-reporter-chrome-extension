@@ -66,7 +66,8 @@ lib/dom-utils.js           Browser-only shared helpers (images, thumbnails, rich
 batch.html / batch.js      Batch page (full tab). Dictation runs in the page itself via lib/speech.js (mic permission is the extension's, not a website's); "next bug" / "new issue" start a new "- " item (`applyVoiceCommands`, `mergeDictation`)
 lib/speech.js              createDictation(): page-level speech recognition with auto-restart across pauses; transcript rebuilt from the full result list so words are never doubled
 history.html / history.js  Insights & history page (full tab)
-lib/gif.js, gif.worker.js  Vendored gif.js (minified)
+lib/gif.js, gif.worker.js  Vendored gif.js 0.2.0 (minified); version and checksums in lib/VENDORED.md, checked by test/security.test.js
+scripts/build-zip.mjs      Store zip builder (npm run build)
 test/                      node:test unit tests; helpers/load-background.js runs background.js in a VM with a fake chrome
 icons/                     Toolbar icons (16/32/48/128) + icon2.png (popup logo)
 ```
@@ -113,6 +114,8 @@ Contexts communicate in two ways:
 | `bugReporterGifRecording` | background (on behalf of offscreen) | popup.js | `{isRecording, rendering, startTime}` → `{gifBlobBase64, completed}` or `{error}` |
 
 ### Message types
+
+**Who may send what:** the service worker answers only messages from this extension. Messages from content scripts (they run inside websites' processes, so a compromised page could send anything they can) are limited to `MIC_STATE`, `MIC_ERROR` and `MIC_TRANSCRIPT` (`isAllowedMessage` in background.js). Everything else must come from an extension page (`sender.url` starts with `chrome.runtime.getURL("")`). The offscreen document only listens to the extension. Adding a message a content script must send means adding it to `CONTENT_SCRIPT_MESSAGES`. `test/security.test.js` covers this.
 
 | Message | From → To | Purpose |
 |---|---|---|
@@ -246,7 +249,7 @@ Contexts communicate in two ways:
    - Screenshot strip (click copies the image, 👁 opens the preview modal with ←/→, hover ✏️ edits), video player, GIF preview with download/remove.
    - "Refine with AI" chat (Enter sends, Shift+Enter newline).
    - "← Start new bug report" (confirm, wipes everything).
-6. **Quick tour** (`tour.js`): opens once by itself, on an empty popup only (`maybeStartTour`; `bugReporterTourSeen` is set when it starts). Replay from the header's ? menu (opens on click, or after hovering for 1 second), which also holds the feedback, rating and Buy me a coffee links (repeated at the bottom of Settings). Steps whose target is hidden are skipped, so over a finished ticket it explains that screen. The last step depends on whether a key is set.
+6. **Quick tour** (`tour.js`): opens by itself on an empty popup only (`maybeStartTour`) until it is finished or dismissed (Done, Skip tour, Later or Esc set `bugReporterTourSeen` in `endTour`). Closing the popup mid-tour doesn't count, so it starts again from step 1 next time. Replay from the header's ? menu (opens on click, or after hovering for 1 second), which also holds the feedback, rating and Buy me a coffee links (repeated at the bottom of Settings). Steps whose target is hidden are skipped, so over a finished ticket it explains that screen. The last step depends on whether a key is set.
 7. **Overlays:** toast stack, confirm dialog (promise-based `showConfirmDialog`), image preview modal.
 
 Emojis in popup markup are swapped for Lucide SVGs at load (`replaceEmoji` in popup.js using `icons.js`). Buttons whose innerHTML is rewritten later (e.g. after capture) may show the raw emoji again.
@@ -308,6 +311,8 @@ Two independent column stacks (`.content` grid of two `.col`s, max-width 1280px,
   captureDelay (seconds)
 }
 ```
+**Changing a default** in `setting-data.json` (title format, title/description rules, "anything else", sections): add the old value to `PREVIOUS_DEFAULTS` in lib/ticket-utils.js. On extension update, background.js (`upgradeDefaultSettings`) moves fields that still hold an old default to the new one and leaves edited fields alone. `test/defaults.test.js` covers it.
+
 Legacy migrations in settings.js: `apiKey` → `geminiApiKey`; `summaryInclude/Exclude` and `descInclude/Exclude` → the consolidated guideline fields.
 
 ---
@@ -325,6 +330,8 @@ Adding a provider or any network destination means updating the note, the README
 ## 9. Dev workflow
 
 - Load unpacked at `chrome://extensions` (Developer mode). No build or bundling.
+- Store zip: `npm run build` (committed files only; see README → Release build).
+- Security rules in `test/security.test.js`: no `web_accessible_resources` or `externally_connectable`, no eval, no remote scripts, and every `innerHTML`/`outerHTML` write must be on the reviewed list (prefer `textContent` / `replaceChildren`).
 - After editing `background.js` or `manifest.json`, reload the extension. After editing `content.js`, reload the extension **and** the target tabs.
 - Debug: popup via right-click → Inspect; service worker from the extensions page; offscreen doc in `chrome://inspect/#other`.
 - Version bump: `manifest.json` `version` (commits like "chore: increased version").

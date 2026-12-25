@@ -64,7 +64,7 @@ test("no network calls besides the known ones", () => {
     }
   }
   assert.deepEqual(found.sort(), ALLOWED_FETCHES.slice().sort());
-  assert.match(read("background.js"), /getURL\('setting-data\.json'\);\s*const response = await fetch\(url\)/,
+  assert.match(read("background.js"), /const url = chrome\.runtime\.getURL\('setting-data\.json'\);\s*const response = await fetch\(url\)/,
     "the bare fetch(url) only loads the bundled defaults");
 });
 
@@ -84,9 +84,12 @@ test("scripts that run inside web pages never read extension storage (where the 
   const manifest = JSON.parse(read("manifest.json"));
   const pageScripts = new Set([
     ...manifest.content_scripts.flatMap((c) => c.js),
-    ...manifest.web_accessible_resources.flatMap((w) => w.resources).filter((r) => r.endsWith(".js")),
+    // and the files injected on demand with chrome.scripting.executeScript
+    ...["background.js", "popup.js", "recorder.js"].flatMap((f) =>
+      [...read(f).matchAll(/files:\s*\[([^\]]*)\]/g)].flatMap((m) => [...m[1].matchAll(/["']([^"']+\.js)["']/g)].map((x) => x[1]))),
   ]);
   assert.ok(pageScripts.has("content.js"));
+  assert.ok(pageScripts.has("recording-controls.js") && pageScripts.has("gif-recording-controls.js"));
   for (const f of pageScripts) assert.ok(!read(f).includes("chrome.storage"), `${f} reads chrome.storage`);
 });
 

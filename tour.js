@@ -1,6 +1,7 @@
 // tour.js — the popup's quick tour and "?" help menu.
-// The tour opens by itself once, on an empty popup (maybeStartTour, called at the
-// end of popup.js init). After that it's only in the help menu.
+// The tour opens by itself on an empty popup (maybeStartTour, called at the end of
+// popup.js init) until the user finishes or dismisses it. After that it's only in
+// the help menu.
 
 const TOUR_SEEN_KEY = "bugReporterTourSeen";
 
@@ -68,6 +69,9 @@ function endTour() {
   const { root, returnFocus } = tour;
   tour = null;
   root.remove();
+  // Done, Skip, Later and Esc all count. Closing the popup mid-tour doesn't get
+  // here, so the tour starts again from the first step next time.
+  chrome.storage.local.set({ [TOUR_SEEN_KEY]: true });
   document.removeEventListener("keydown", onTourKey, true);
   window.removeEventListener("resize", placeTour);
   window.removeEventListener("scroll", placeTour);
@@ -143,15 +147,14 @@ function onTourKey(e) {
   }
 }
 
-// First run only, and never over a report in progress: it waits for the next time
-// the popup opens empty. Marked as seen when it starts, so it can't come back.
+// Until it's been finished or dismissed, and never over a report in progress: it
+// waits for the next time the popup opens empty.
 async function maybeStartTour() {
   const busy = mediaCount() > 0 || noteInput.value.trim() || state.isListening || btnGif.disabled ||
     resultPanel.classList.contains("visible") || state.isLoading;
   if (busy || tour) return;
   const r = await chrome.storage.local.get(TOUR_SEEN_KEY);
   if (r[TOUR_SEEN_KEY]) return;
-  await chrome.storage.local.set({ [TOUR_SEEN_KEY]: true });
   startTour();
 }
 
